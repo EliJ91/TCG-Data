@@ -81,7 +81,7 @@ export default {
   try{response=await route(request);}catch(e){const quota=/quota|limit.*exceeded|exceeded.*limit/i.test(e instanceof Error?e.message:"");response=error(quota?"Cloudflare free-plan capacity was reached. Try again after the daily UTC reset. No paid upgrade was enabled.":e instanceof Error?e.message:"The private backend is unavailable.",503);}
   const headers=new Headers(response.headers),origin=request.headers.get("Origin");
   if(origin&&allowedOrigin(origin,env.FRONTEND_URL??"")){
-   headers.set("Access-Control-Allow-Origin",origin);headers.set("Access-Control-Allow-Methods","GET,POST,OPTIONS");headers.set("Access-Control-Allow-Headers","Authorization,Content-Type");headers.set("Access-Control-Expose-Headers","Content-Disposition");headers.set("Vary","Origin");
+   headers.set("Access-Control-Allow-Origin",origin);headers.set("Access-Control-Allow-Methods","GET,POST,OPTIONS");headers.set("Access-Control-Allow-Headers","Authorization,Content-Type");headers.set("Access-Control-Expose-Headers","Content-Disposition, X-Tournament-Delay");headers.set("Vary","Origin");
   }
   headers.set("X-Content-Type-Options","nosniff");headers.set("Referrer-Policy","no-referrer");headers.set("Cache-Control","no-store");
   return new Response(response.body,{status:response.status,statusText:response.statusText,headers});

@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {fileURLToPath} from "node:url";
+import {build} from "esbuild";
+
+const repo=fileURLToPath(new URL("../",import.meta.url));
+const bundle=await build({
+  stdin:{contents:`
+    export * from "./lib/tournament-demand";
+    export { listDemandTournaments, demandSource } from "./lib/tournament-run";
+    export { tournamentSource } from "./lib/tournament-source";
+    export { parseCSV } from "./lib/csv";
+  `,resolveDir:repo,loader:"ts"},bundle:true,format:"esm",write:false,platform:"node",
+  plugins:[{name:"worker-env",setup(builder){
+    builder.onResolve({filter:/^cloudflare:workers$/},()=>({namespace:"test",path:"env"}));
+    builder.onLoad({filter:/.*/,namespace:"test"},()=>({contents:"export const env = {};"}));
+  }}],
+});
+const demand=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const now=Date.UTC(2026,10,28,18);
+const date=days=>new Date(now-days*demand.DAY).toISOString();
+const id=index=>index.toString(16).padStart(24,"0");
+const info=(set,number,name)=>({set,number,name});
+const entry=(count,card)=>({count,...card});
+const ultra=info("MEG","131","Ultra Ball");
+const reprint=info("BRS","150","Ultra Ball");
+const ex=info("SSP","3","Exeggutor");
+const otherEx=info("PRE","2","Exeggutor");
+const energy=info("SVE","3","Water Energy");
+const sets=demand.parseCatalogSets([
+  {region:"int",code:"MEG",name:"Mega Evolution"}, {region:"int",code:"BRS",name:"Brilliant Stars"},
+  {region:"int",code:"SSP",name:"Surging Sparks"}, {region:"int",code:"PRE",name:"Prismatic Evolutions"},
+]);
+const printings=demand.parseCatalogCards([[ultra,4486,"trainer"],[reprint,4486,"trainer"],[ex,15249,"pokemon"],[otherEx,15357,"pokemon"],[energy,3,"energy"]]
+  .map(([card,data_id,card_type])=>({...card,data_id,card_type,region:"int",language:"en"})));
+const csvCard=(key,name,set,number,price,quantity)=>({
+  key,quantity,info:JSON.stringify({name,set,number}),raw:JSON.stringify({Name:name,Set:set,"Card Number":number,"Market Price":price}),
+});
+const snapshot={
+  meta:{filename:"sortswift.csv",version:"inventory-one",updatedAt:10,headers:["Name","Set","Card Number","Market Price"]},
+  cards:[
+    csvCard("ultra","Ultra Ball - 150/172","Brilliant Stars","150/172","$2.50",4),
+    csvCard("ex","Exeggutor","Surging Sparks","003/191","$1.15",2),
+    csvCard("other","Exeggutor","Prismatic Evolutions","2/131","$0.50",3),
+  ],
+};
+const standings=(length,used)=>Array.from({length},(_,index)=>({
+  placing:index+1,
+  decklist:index<used ? {pokemon:[entry(1,ex)],trainer:[entry(2,ultra),entry(2,reprint)],energy:[entry(55,energy)]}
+    : {energy:[entry(60,energy)]},
+}));
+const current={id:id(1),name:"Current Standard",players:32,date:date(2),decks:demand.parseStandings(standings(32,16))};
+const earlier={id:id(2),name:"Previous Standard",players:32,date:date(9),decks:demand.parseStandings(standings(32,8))};
+const standard=new Set(["MEG~131","SSP~3","PRE~2","SVE~3"]);
+const analysis=()=>demand.compareDemand(snapshot,demand.demandInventory(snapshot,sets),[current,earlier],printings,standard,now,32,now);
+
+test("strict deck validation excludes missing, malformed, incomplete and unplaced tournaments",()=>{
+  const good=standings(1,1)[0];
+  assert.deepEqual(demand.parseStandings([{...good,placing:null}]),[]);
+  assert.equal(demand.parseStandings([good,{placing:2},{placing:3,decklist:{energy:[entry(59,energy)]}},
+    {placing:4,decklist:{energy:[entry(60,{...energy,number:""})]}}]).length,1);
+  assert.equal(demand.parseStandings([good,{...good,placing:null}])[1].placing,null);
+  assert.throws(()=>demand.parseStandings({error:"bad"}),/invalid/);
+});
+
+test("same playable reprints count as one appearance; same-named Pokémon remain separate",()=>{
+  const result=analysis();
+  assert.equal(result.matching,2);
+  assert.deepEqual(result.counts,{decks:64,top:16,recent:32,prior:32});
+  const [first,second,third]=result.rows;
+  assert.equal(first.usage,24/64);
+  assert.equal(first.average,4);
+  assert.equal(first.copies,96);
+  assert.equal(first.top,1);
+  assert.equal(first.trend,.25);
+  assert.equal(first.score,39);
+  assert.equal(first.rank,1);
+  assert.equal(second.usage,24/64);
+  assert.equal(second.average,1);
+  assert.equal(second.rank,2);
+  assert.equal(third.copies,0);
+  assert.equal(third.rank,null);
+  assert.equal(third.score,null);
+  const rotated=demand.compareDemand(snapshot,demand.demandInventory(snapshot,sets),[current,earlier],printings,new Set(["MEG~131"]),now);
+  assert.equal(rotated.rows[1].copies,0);
+  const small=demand.compareDemand(snapshot,demand.demandInventory(snapshot,sets),[{...current,decks:current.decks.slice(0,4)}],printings,standard,now);
+  assert.equal(small.rows[0].score,null);
+  assert.equal(small.rows[0].top,null);
+  assert.equal(small.rows[0].trend,null);
+});
+
+test("sorting and filters are local; ranked and original exports retain their formats",async()=>{
+  const result=analysis(), view=demand.defaultDemandView;
+  assert.deepEqual(demand.demandRows(result.rows,view).map(row=>row.key),["ultra","ex"]);
+  assert.deepEqual(demand.demandRows(result.rows,{...view,showUnused:true,sort:"price",direction:"asc"}).map(row=>row.key),["other","ex","ultra"]);
+  assert.deepEqual(demand.demandRows(result.rows,{...view,type:"trainer",minPrice:"2",minScore:"35",search:"brilliant"}).map(row=>row.key),["ultra"]);
+  const sorted=demand.demandRows(result.rows,{...view,sort:"price",direction:"asc"});
+  const original=demand.parseCSV(await demand.demandCsv(result,sorted,"1",true).text());
+  assert.deepEqual(original.headers,snapshot.meta.headers);
+  assert.deepEqual(original.records,[["Ultra Ball - 150/172","Brilliant Stars","150/172","$2.50"]]);
+  const ranked=demand.parseCSV(await demand.demandCsv(result,sorted,"all",false).text());
+  assert.equal(ranked.headers.at(-1),"Sell Priority Score");
+  assert.equal(ranked.records[0][0],"1");
+  assert.equal(ranked.records[0].at(-1),"39");
+});
+
+test("tournament pagination enforces the date and player cutoffs",async()=>{
+  const page=Array.from({length:demand.TOURNAMENT_PAGE_SIZE},(_,index)=>({id:id(index+10),name:"Standard",date:date(1),players:31,format:"STANDARD",game:"PTCG"}));
+  page[0].players=32;
+  page[1].players=450;
+  page[1].date=date(-1);
+  const previous={...page[0],id:id(4),date:date(5)};
+  const old={...page[0],id:id(5),date:date(31)};
+  const calls=[];
+  const parsed=await demand.listDemandTournaments(async (_,params)=>{
+    calls.push(params.page);
+    return params.page==="1" ? page : [previous,previous,old];
+  },now,()=>{});
+  assert.deepEqual(calls,["1","2"]);
+  assert.deepEqual(parsed.map(event=>event.id),[page[0].id,previous.id]);
+});
+
+test("the Limitless proxy streams standings, carries rate limits, and reports errors",async()=>{
+  const params=new URLSearchParams({id:id(1)});
+  const rate='"50-in-5min"; r=0; t=19';
+  const success=await demand.tournamentSource("standings",params,async url=>{
+    assert.equal(url,"https://play.limitlesstcg.com/api/tournaments/"+id(1)+"/standings");
+    return Response.json([{placing:1,decklist:{},name:"Name",player:"account"}],{headers:{RateLimit:rate}});
+  });
+  assert.equal(success.headers.get("X-Tournament-Delay"),"20000");
+  assert.deepEqual(await success.json(),[{placing:1,decklist:{},name:"Name",player:"account"}]);
+  const limited=await demand.tournamentSource("standings",params,async()=>new Response(null,{status:429,headers:{"Retry-After":"12"}}));
+  assert.equal(limited.status,429);
+  assert.equal((await limited.json()).delay,13_000);
+  const absent=await demand.tournamentSource("standings",params,async()=>new Response(null,{status:404}));
+  assert.deepEqual(await absent.json(),[]);
+  const legal=await demand.tournamentSource("standard",new URLSearchParams({page:"2"}),async url=>{
+    assert.match(url,/page=2/);
+    return new Response('<p>2,000 cards found where</p><a href="/cards/MEG/131">Ultra Ball</a>');
+  });
+  assert.deepEqual(await legal.json(),{data:["MEG~131"],total:2000,delay:0});
+  await assert.rejects(demand.tournamentSource("list",new URLSearchParams(),async()=>Response.json({error:"bad"})),{status:502});
+  await assert.rejects(demand.tournamentSource("standings",new URLSearchParams({id:"https://other.example"})),{status:400});
+});

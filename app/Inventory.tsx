@@ -46,6 +46,7 @@ import { csvInfoField, type Mapping } from "../lib/csv";
 import ImportWorker from "../lib/import.worker?worker";
 import InventoryCell from "./InventoryCell";
 import CardNameLink from "./CardNameLink";
+import WorkspaceNav from "./WorkspaceNav";
 import { readInventoryCache, synchronizeInventory } from "../lib/inventory-cache";
 import { describeInventory, indexInventory, inventoryFacets, localExport, queryLocalInventory, type InventorySnapshot } from "../lib/local-inventory";
 
@@ -1031,6 +1032,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
         </div>
       </header>
       <main>
+        <WorkspaceNav current="inventory" />
         <div className="page-heading">
           <div>
             <h1>Inventory</h1>

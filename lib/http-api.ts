@@ -25,6 +25,7 @@ import {
   linkProduct,
 } from "./market";
 import { syncAccount, accountDetails } from "./credits";
+import { tournamentSource } from "./tournament-source";
 export async function handleApi(request:Request,owner:string,path:string,allowedOrigin?:string){
   try {
     if (!owner) throw new AppError("Sign in to access your inventory.",401);
@@ -66,6 +67,8 @@ export async function handleApi(request:Request,owner:string,path:string,allowed
         return Response.json(await cancelRefresh(owner, body.id));
       if (path === "export") return exportInventory(owner, body);
     } else {
+      if (path.startsWith("tournament-source/"))
+        return await tournamentSource(path.slice("tournament-source/".length),url.searchParams);
       if (path === "sync/meta") return Response.json(await syncMetadata(owner,url.searchParams.get("version")));
       if (path === "sync/inventory") return Response.json(await syncInventory(owner,url.searchParams));
       if (path === "sync/changes") return Response.json(await syncChanges(owner,url.searchParams));
