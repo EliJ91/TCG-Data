@@ -1005,6 +1005,32 @@ tbody tr:last-child td {
 .inventory-tag-entry .button {
   min-height: 34px;
 }
+.inventory-tag-options {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.inventory-tag-options legend {
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.inventory-tag-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: 2px 12px;
+  max-height: 176px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+}
+.inventory-tag-choices label {
+  min-height: 30px;
+  overflow-wrap: anywhere;
+}
+.inventory-tag-choices input {
+  flex: none;
+}
 .inventory-tag-list {
   display: flex;
   flex-wrap: wrap;
