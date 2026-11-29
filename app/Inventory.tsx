@@ -1031,6 +1031,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
                     disabled={fileBusy || activeRefresh}
                     onClick={() => openFile("update")}
                   >
+                    <Upload size={16} />
                     Merge CSV
                   </button>
                 </>
