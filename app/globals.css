@@ -987,6 +987,62 @@ tbody tr:last-child td {
   width: 100%;
   resize: vertical;
 }
+.inventory-tag-editor {
+  display: grid;
+  gap: 12px;
+}
+.inventory-tag-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  max-width: 320px;
+}
+.inventory-tag-entry input {
+  min-height: 34px;
+  padding: 5px 9px;
+}
+.inventory-tag-entry .button {
+  min-height: 34px;
+}
+.inventory-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.inventory-tag-list li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 5px 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 12px;
+}
+.inventory-tag-list span {
+  overflow-wrap: anywhere;
+}
+.inventory-tag-list button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 22px;
+  min-height: 22px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+}
+.inventory-tag-list button:hover,
+.inventory-tag-list button:focus-visible {
+  background: var(--green-soft);
+  color: var(--ink);
+}
 .cell-context-menu {
   position: fixed;
   z-index: 30;

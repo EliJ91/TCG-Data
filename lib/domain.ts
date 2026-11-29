@@ -18,6 +18,22 @@ export type CategoryValue = string | number;
 export function isTagsColumn(key: string) {
   return key.startsWith("csv:") && key.slice(4).trim().toLowerCase() === "tags";
 }
+export function inventoryTags(values: Iterable<unknown>) {
+  const tags=new Map<string,string>();
+  for (const value of values) {
+    if (typeof value !== "string") continue;
+    for (const part of value.split(/[,;|\r\n]+/)) {
+      const tag=part.trim(), key=tag.toLowerCase();
+      if (tag && !tags.has(key)) tags.set(key,tag);
+    }
+  }
+  return [...tags.values()];
+}
+export function appendInventoryTags(value: string, additions: string) {
+  const current=inventoryTags([value]);
+  const next=inventoryTags([value,additions]);
+  return current.length===next.length ? value : next.join(", ");
+}
 export function isBlankCategory(value: unknown) {
   return value == null || typeof value === "string" && value.trim() === "";
 }

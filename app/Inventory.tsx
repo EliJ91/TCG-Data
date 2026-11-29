@@ -28,6 +28,8 @@ import {
   columns as standardColumns,
   isNumericFilterColumn,
   isTagsColumn,
+  inventoryTags,
+  appendInventoryTags,
   type CategoryValue,
   type NumericFilter,
   type Column,
@@ -45,12 +47,14 @@ import {
 import { csvInfoField, type Mapping } from "../lib/csv";
 import { runImportWorker } from "../lib/import-client";
 import InventoryCell from "./InventoryCell";
+import InventoryTagEditor from "./InventoryTagEditor";
 import CardNameLink from "./CardNameLink";
 import WorkspaceNav from "./WorkspaceNav";
 import { readInventoryCache, synchronizeInventory } from "../lib/inventory-cache";
 import { describeInventory, indexInventory, inventoryFacets, localExport, queryLocalInventory, type InventorySnapshot } from "../lib/local-inventory";
 
 const HistoryChart = lazy(() => import("./HistoryChart"));
+const isTagEditColumn = (column: string) => /^tags?$/i.test(column.trim());
 const salesColumnKeys = new Set(marketColumns.map(column => column.key));
 type RecordValue = Record<string, any>;
 type Metadata = {
@@ -301,6 +305,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
     >(null);
   const [editColumn, setEditColumn] = useState(""),
     [editValue, setEditValue] = useState(""),
+    [tagDraft, setTagDraft] = useState(""),
     [clearCells, setClearCells] = useState(false),
     [rowMutationBusy, setRowMutationBusy] = useState(false);
   const [editingCell, setEditingCell] = useState<EditableCell|null>(null);
@@ -402,21 +407,30 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
       return column ? [{...column,label:column.label+" (hidden)"}] : [];
     }),
   ];
-  const facetKeys = JSON.stringify(filterColumns.filter(column=>
-    !isNumericFilterColumn(column.key) || filters.categories[column.key]?.length).map(column=>column.key));
+  const editTagKey = modal === "edit" && isTagEditColumn(editColumn) ? csvColumnKey(editColumn) : null;
+  const facetKeys = JSON.stringify([...new Set([
+    ...(advanced ? filterColumns.filter(column=>
+      !isNumericFilterColumn(column.key) || filters.categories[column.key]?.length).map(column=>column.key) : []),
+    ...(editTagKey && !localEntries ? [editTagKey] : []),
+  ])]);
   const localFacets = useMemo(() => advanced && localEntries
     ? inventoryFacets(localEntries, JSON.parse(facetKeys), filters.dateFrom, filters.dateTo)
     : {}, [advanced, localEntries, facetKeys, filters.dateFrom, filters.dateTo]);
   const facets = localEntries ? localFacets : serverFacets;
+  const existingTags = useMemo(() => {
+    if (!editTagKey) return [];
+    const values = localEntries ? localEntries.map(entry=>entry.row[editTagKey]) : serverFacets[editTagKey] ?? [];
+    return inventoryTags(values).sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:"base",numeric:true}));
+  }, [editTagKey, localEntries, serverFacets]);
   useEffect(() => {
-    if (!advanced || localEntries || !hasInventory || facetKeys === "[]") return;
+    if (localEntries || !hasInventory || facetKeys === "[]") return;
     const controller = new AbortController();
     const params = new URLSearchParams({dateFrom:filters.dateFrom,dateTo:filters.dateTo});
     for (const key of JSON.parse(facetKeys) as string[]) params.append("column",key);
     void api<Record<string,CategoryValue[]>>("facets?"+params.toString(),undefined,controller.signal)
       .then(setServerFacets).catch(problem=>{ if (!controller.signal.aborted) setError(problem.message); });
     return () => controller.abort();
-  }, [advanced, localEntries, hasInventory, facetKeys, filters.dateFrom, filters.dateTo, dataRevision]);
+  }, [localEntries, hasInventory, facetKeys, filters.dateFrom, filters.dateTo, dataRevision]);
   const displayColumnKeys = JSON.stringify(visible.map(column=>column.key).sort());
   const displayColumns = useMemo(() => JSON.parse(displayColumnKeys) as string[], [displayColumnKeys]);
   useEffect(() => { setSelected(current=>current.size ? new Set() : current); }, [displayColumns]);
@@ -742,11 +756,13 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
     setEditingCell(cell);
     setEditColumn(cell?.column ?? "");
     setEditValue(cell?.value ?? "");
+    setTagDraft("");
     setClearCells(false);
     setModal("edit");
   };
+  const cellValueToSave = editTagKey ? appendInventoryTags(editValue,tagDraft) : editValue;
   const canSaveCells = !rowMutationBusy && !!editColumn &&
-    (!!editingCell || selected.size > 0 && (!!editValue || clearCells));
+    (!!editingCell || selected.size > 0 && (!!cellValueToSave || clearCells));
   const saveCells = async () => {
     const version = editingCell?.version ?? meta?.version;
     const keys = editingCell ? [editingCell.key] : [...selected];
@@ -758,7 +774,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
         version,
         keys,
         column: editColumn,
-        value: clearCells ? "" : editValue,
+        value: clearCells ? "" : cellValueToSave,
       });
       const newKey = edit.newKey;
       if (newKey && newKey !== keys[0]) setSelected(current => {
@@ -1801,17 +1817,28 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
                 <p>The new value replaces the chosen CSV cell in {selected.size.toLocaleString()} selected {selected.size === 1 ? "row" : "rows"}.</p>
                 <label>
                   CSV column
-                  <select value={editColumn} disabled={rowMutationBusy} onChange={(event) => setEditColumn(event.target.value)}>
+                  <select value={editColumn} disabled={rowMutationBusy} onChange={event=>{
+                    const next=event.target.value;
+                    if (Boolean(editTagKey) !== isTagEditColumn(next)) {
+                      setEditValue("");
+                      setTagDraft("");
+                    }
+                    setEditColumn(next);
+                  }}>
                     <option value="">Choose a column</option>
                     {meta?.headers.map(header => <option key={header}>{header}</option>)}
                   </select>
                 </label>
               </>}
-              <label>
-                {editingCell ? "Value" : "New value"}
-                <textarea rows={3} value={editValue} disabled={rowMutationBusy || clearCells} autoFocus={!!editingCell}
-                  onChange={(event) => setEditValue(event.target.value)} />
-              </label>
+              {editTagKey ? <InventoryTagEditor value={editValue} draft={tagDraft} options={existingTags}
+                disabled={rowMutationBusy || clearCells} autoFocus={!!editingCell} onDraftChange={setTagDraft}
+                onAdd={tag=>setEditValue(value=>appendInventoryTags(value,tag))}
+                onRemove={tag=>setEditValue(value=>inventoryTags([value]).filter(item=>item.toLowerCase()!==tag.toLowerCase()).join(", "))}/>
+                : <label>
+                  {editingCell ? "Value" : "New value"}
+                  <textarea rows={3} value={editValue} disabled={rowMutationBusy || clearCells} autoFocus={!!editingCell}
+                    onChange={(event) => setEditValue(event.target.value)} />
+                </label>}
               {!editingCell && <label className="check-label">
                 <input type="checkbox" checked={clearCells} disabled={rowMutationBusy} onChange={(event) => setClearCells(event.target.checked)} />
                 Clear the selected cells
