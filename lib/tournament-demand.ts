@@ -19,6 +19,7 @@ export type CatalogSet = {code: string; name: string};
 type Stats = {decks: number; copies: number; top: number; recent: number; prior: number};
 type Counts = {decks: number; top: number; recent: number; prior: number};
 export type ParsedDemandCsv = ReturnType<typeof parseCSV> & {
+  listedRows?: number[];
   listedRowsSkipped?: number;
   fields: {name:number;set:number;setCode:number;number:number;quantity:number;price:number;type:number;productId:number};
 };
@@ -29,7 +30,7 @@ type InventoryCard = {
 };
 export type DemandRow = Omit<InventoryCard,"print"|"productId"> & {
   rank: number|null; usage: number|null; average: number|null; copies: number;
-  top: number|null; trend: number|null; score: number|null;
+  top: number|null; trend: number|null; score: number|null; unscored?: true;
 };
 export type DemandAnalysis = {
   timestamp: number; asOf: number; tournaments: Tournament[]; counts: Counts;
@@ -126,6 +127,10 @@ export function parseCatalogCards(value: unknown): CatalogCard[] {
   });
 }
 
+const tagSeparators=/[,;|\r\n]+/;
+const isListedTag=(tag: string)=>tag.trim().toLowerCase()==="listed";
+const tagColumn=(headers: string[])=>headers.findIndex(header=>["tag","tags"].includes(normalizeLabel(header)));
+
 export function prepareDemandCsv(text: string): ParsedDemandCsv {
   const {headers,records}=parseCSV(text);
   const byLabel=new Map(headers.map((header,index)=>[normalizeLabel(header),index]));
@@ -142,13 +147,61 @@ export function prepareDemandCsv(text: string): ParsedDemandCsv {
   };
   if (fields.name<0 || (fields.set<0 && fields.setCode<0) || fields.number<0)
     throw new Error("The tournament CSV needs columns for card name, set or set code, and card number.");
-  const tags=find("tags","tag");
-  const eligible=tags<0 ? records : records.filter(row=>
-    !row[tags].split(/[,;|\r\n]+/).some(tag=>tag.trim().toLowerCase()==="listed"));
-  if (!eligible.length) throw new Error('Every row in this CSV is tagged "listed". Choose a CSV with at least one eligible card.');
-  if (!eligible.some(row=>row[fields.name]?.trim() && (row[fields.set]?.trim() || row[fields.setCode]?.trim()) && row[fields.number]?.trim()))
+  if (!records.some(row=>row[fields.name]?.trim() && (row[fields.set]?.trim() || row[fields.setCode]?.trim()) && row[fields.number]?.trim()))
     throw new Error("The tournament CSV needs at least one card with a name, set, and card number.");
-  return {headers,records:eligible,fields,listedRowsSkipped:records.length-eligible.length};
+  const tags=tagColumn(headers);
+  const listedRows=tags<0 ? [] : records.flatMap((row,index)=>row[tags].split(tagSeparators).some(isListedTag) ? [index] : []);
+  return {headers,records,fields,listedRows};
+}
+
+export function hasUnlistedDemandRows(csv: DemandCsv) {
+  return csv.records.length>(csv.listedRows?.length??0);
+}
+
+export function withDemandRowListed(csv: DemandCsv, index: number, listed: boolean): DemandCsv {
+  const row=csv.records[index];
+  if (!row) throw new Error("This card is no longer in the tournament CSV.");
+  const listedRows=new Set(csv.listedRows);
+  if (listed===listedRows.has(index)) return csv;
+  if (listed) listedRows.add(index);
+  else listedRows.delete(index);
+  const tags=tagColumn(csv.headers);
+  if (tags<0) return {...csv,listedRows:[...listedRows]};
+
+  const record=[...row];
+  const previous=row[tags];
+  record[tags]=listed ? (previous.trim() ? previous+", listed" : "listed")
+    : previous.split(tagSeparators).map(tag=>tag.trim()).filter(tag=>tag && !isListedTag(tag)).join(", ");
+  const records=[...csv.records];
+  records[index]=record;
+  return {...csv,records,listedRows:[...listedRows]};
+}
+
+function demandCard(fields: ParsedDemandCsv["fields"], row: string[], index: number) {
+  const cell=(field: keyof typeof fields)=>row[fields[field]]?.trim()??"";
+  const setCode=cell("setCode"), price=numericFilterValue(cell("price"));
+  return {
+    key:String(index),name:cell("name"),set:cell("set")||setCode,setCode,number:cell("number"),
+    quantity:csvQuantity(cell("quantity")),price:price!==null&&price>=0 ? price : null,
+    productId:productIdFrom(cell("productId")),type:typeOf(cell("type")),original:row,
+  };
+}
+
+export function demandWorkspaceRows(csv: DemandCsv, analyzed: DemandRow[]) {
+  const byKey=new Map(analyzed.map(row=>[row.key,row]));
+  const marked=new Set(csv.listedRows);
+  const listed: DemandRow[]=[], unlisted: DemandRow[]=[];
+  csv.records.forEach((record,index)=>{
+    const saved=byKey.get(String(index));
+    let row: DemandRow;
+    if (saved) row={...saved,original:record};
+    else {
+      const {productId,setCode,...card}=demandCard(csv.fields,record,index);
+      row={...card,rank:null,usage:null,average:null,copies:0,top:null,trend:null,score:null,unscored:true};
+    }
+    (marked.has(index) ? listed : unlisted).push(row);
+  });
+  return {listed,unlisted};
 }
 
 export function demandInventory(csv: DemandCsv, sets: CatalogSet[]): InventoryCard[] {
@@ -159,16 +212,15 @@ export function demandInventory(csv: DemandCsv, sets: CatalogSet[]): InventoryCa
     known.add(code);
     aliases.set(key,known);
   }
-  const {fields,records}=csv;
-  return records.map((row,index)=>{
-    const cell=(field: keyof typeof fields)=>row[fields[field]]?.trim()??"";
-    const name=cell("name"), setCode=cell("setCode"), set=cell("set")||setCode, number=cell("number");
+  const marked=new Set(csv.listedRows);
+  return csv.records.flatMap((row,index)=>{
+    if (marked.has(index)) return [];
+    const {setCode,...card}=demandCard(csv.fields,row,index);
+    const {set,number}=card;
     const possible=[setCode,set,set.replace(/^[A-Z][A-Z\d]{0,12}:\s*/i,"")];
     const codes=new Set(possible.flatMap(label=>[...(aliases.get(nameKey(label))??[])]));
     const key=codes.size===1 && number ? printKey([...codes][0],number) : "";
-    const price=numericFilterValue(cell("price"));
-    return {key:String(index),name,set,number,quantity:csvQuantity(cell("quantity")),price:price!==null&&price>=0 ? price : null,
-      productId:productIdFrom(cell("productId")),print:validPrintKey(key) ? key : null,type:typeOf(cell("type")),original:row};
+    return [{...card,print:validPrintKey(key) ? key : null}];
   });
 }
 
@@ -276,7 +328,7 @@ export function demandRows(rows: DemandRow[], view: DemandView) {
   const minScore=numericFilterValue(view.minScore), maxScore=numericFilterValue(view.maxScore);
   const within=(value: number|null,min: number|null,max: number|null) =>
     (min===null || value!==null && value>=min) && (max===null || value!==null && value<=max);
-  return rows.filter(row=>(view.showUnused || row.copies>0) && (!view.type || (row.type??"unknown")===view.type) &&
+  return rows.filter(row=>(view.showUnused || row.unscored || row.copies>0) && (!view.type || (row.type??"unknown")===view.type) &&
     (!search || nameKey(row.name+" "+row.set+" "+row.number).includes(search)) &&
     within(row.price,minPrice,maxPrice) && within(row.score,minScore,maxScore))
     .sort((a,b)=>{

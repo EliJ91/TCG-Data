@@ -83,7 +83,7 @@ test("a tournament CSV imports independently and preserves cards without Product
   assert.throws(()=>demand.prepareDemandCsv("Name,Set,Card Number\nUltra Ball,MEG,"),/at least one card/);
 });
 
-test("tournament CSV skips listed tags and preserves other rows and columns",()=>{
+test("tagged CSV rows are viewable in Listed and excluded from comparison",()=>{
   const headings="Name,Set Code,Card Number,Tags,Note";
   const text=[
     headings,
@@ -93,15 +93,33 @@ test("tournament CSV skips listed tags and preserves other rows and columns",()=
     "Exeggutor,PRE,2,listed later,keep",
     "Ultra Ball,BRS,150,,listed",
   ].join("\n");
-  const parsed=demand.prepareDemandCsv(text);
-  assert.deepEqual(parsed.headers,headings.split(","));
-  assert.equal(parsed.listedRowsSkipped,2);
-  assert.deepEqual(parsed.records,[
-    ["Exeggutor","SSP","3","unlisted","keep"],
-    ["Exeggutor","PRE","2","listed later","keep"],
-    ["Ultra Ball","BRS","150","","listed"],
-  ]);
-  assert.throws(()=>demand.prepareDemandCsv("Name,Set,Card Number,Tag\nUltra Ball,MEG,131,listed"),/Every row.*tagged "listed"/);
+  const csv={...demand.prepareDemandCsv(text),filename:"tournament.csv",version:"new",updatedAt:now};
+  assert.deepEqual(csv.headers,headings.split(","));
+  assert.deepEqual(csv.listedRows,[0,1]);
+  assert.equal(csv.records.length,5);
+  assert.deepEqual(demand.demandInventory(csv,sets).map(row=>row.key),["2","3","4"]);
+  const workspace=demand.demandWorkspaceRows(csv,[]);
+  assert.deepEqual(workspace.listed.map(row=>row.name),["Ultra Ball","Water Energy"]);
+  const restored=demand.withDemandRowListed(csv,1,false);
+  assert.deepEqual(restored.listedRows,[0]);
+  assert.equal(restored.records[1][3],"Ready, photo, foil");
+  assert.deepEqual(demand.demandInventory(restored,sets).map(row=>row.key),["1","2","3","4"]);
+  const allListed=demand.prepareDemandCsv("Name,Set,Card Number,Tag\nUltra Ball,MEG,131,listed");
+  assert.equal(demand.hasUnlistedDemandRows(allListed),false);
+});
+
+test("marking a row without a Tags column hides only that row and can restore its saved result",()=>{
+  const duplicate={...snapshot,records:[snapshot.records[0],...snapshot.records]};
+  const result=demand.compareDemand(duplicate,demand.demandInventory(duplicate,sets),[current,earlier],printings,standard,now);
+  const marked=demand.withDemandRowListed(duplicate,0,true);
+  assert.deepEqual(marked.headers,duplicate.headers);
+  assert.deepEqual(demand.demandInventory(marked,sets).map(row=>row.key),["1","2","3"]);
+  const groups=demand.demandWorkspaceRows(marked,result.rows);
+  assert.equal(groups.listed[0].key,"0");
+  assert.equal(groups.listed[0].copies,96);
+  assert.equal(groups.unlisted[0].key,"1");
+  const restored=demand.withDemandRowListed(marked,0,false);
+  assert.deepEqual(demand.demandWorkspaceRows(restored,result.rows).unlisted,result.rows);
 });
 
 test("same playable reprints count as one appearance; same-named Pokémon remain separate",()=>{
