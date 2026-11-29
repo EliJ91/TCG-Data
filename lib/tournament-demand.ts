@@ -40,14 +40,24 @@ export type DemandAnalysis = {
   cachedOnly?: true;
 };
 export type DemandSort = "rank"|"name"|"set"|"number"|"quantity"|"price"|"usage"|"average"|"copies"|"top"|"trend"|"score";
+export const demandColumns: {key: DemandSort; label: string}[]=[
+  {key:"rank",label:"Rank"},{key:"name",label:"Card Name"},{key:"set",label:"Set"},{key:"number",label:"Card Number"},
+  {key:"quantity",label:"Inventory Quantity"},{key:"price",label:"SortSwift Market Price"},{key:"usage",label:"Deck Usage %"},
+  {key:"average",label:"Average Copies"},{key:"copies",label:"Total Copies"},{key:"top",label:"Top 8 Usage %"},
+  {key:"trend",label:"Demand Trend"},{key:"score",label:"Sell Priority Score"},
+];
+export type DemandColumn = DemandSort|"listed";
+export const demandColumnChoices: {key: DemandColumn; label: string}[]=[{key:"listed",label:"Listed"},...demandColumns];
 export type DemandView = {
   search: string; type: string; minPrice: string; maxPrice: string; minScore: string; maxScore: string;
   showUnused: boolean; sort: DemandSort; direction: "asc"|"desc"; exportLimit: string; originalCsv: boolean;
   minimumPlayers: string;
+  visibleColumns: DemandColumn[];
 };
 export const defaultDemandView: DemandView = {
   search:"",type:"",minPrice:"",maxPrice:"",minScore:"",maxScore:"",
   showUnused:false,sort:"rank",direction:"asc",exportLimit:"25",originalCsv:false,minimumPlayers:"32",
+  visibleColumns:demandColumnChoices.map(column=>column.key),
 };
 type Json = Record<string,unknown>;
 const record = (value: unknown): Json|null => value && typeof value === "object" && !Array.isArray(value) ? value as Json : null;
@@ -339,13 +349,6 @@ export function demandRows(rows: DemandRow[], view: DemandView) {
       return (view.direction==="asc" ? comparison : -comparison) || a.key.localeCompare(b.key);
     });
 }
-
-export const demandColumns: {key: DemandSort; label: string}[]=[
-  {key:"rank",label:"Rank"},{key:"name",label:"Card Name"},{key:"set",label:"Set"},{key:"number",label:"Card Number"},
-  {key:"quantity",label:"Inventory Quantity"},{key:"price",label:"SortSwift Market Price"},{key:"usage",label:"Deck Usage %"},
-  {key:"average",label:"Average Copies"},{key:"copies",label:"Total Copies"},{key:"top",label:"Top 8 Usage %"},
-  {key:"trend",label:"Demand Trend"},{key:"score",label:"Sell Priority Score"},
-];
 
 export function demandCsv(analysis: DemandAnalysis, rows: DemandRow[], limit: string, original: boolean) {
   const ranked=rows.filter(row=>row.rank!==null).sort((a,b)=>a.rank!-b.rank!);

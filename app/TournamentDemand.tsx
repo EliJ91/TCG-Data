@@ -1,13 +1,13 @@
 "use client";
 
 import {useEffect,useMemo,useRef,useState} from "react";
-import {Download,Layers3,RefreshCw,Upload} from "lucide-react";
+import {Columns3,Download,Layers3,RefreshCw,Upload} from "lucide-react";
 import {appHome,inventoryCacheScope} from "../lib/client-api";
 import {runImportWorker} from "../lib/import-client";
 import {readDemandCsv,readDemandWorkspace,saveDemandAnalysis,saveDemandCsv,saveDemandView,setDemandRowListed} from "../lib/tournament-cache";
 import {
-  defaultDemandView,demandColumns,demandCsv,demandRows,demandWorkspaceRows,hasUnlistedDemandRows,MIN_DECKS,MIN_TOP_DECKS,MIN_TREND_DECKS,
-  type DemandAnalysis,type DemandCsv,type DemandRow,type DemandSort,type DemandView,type ParsedDemandCsv,
+  defaultDemandView,demandColumnChoices,demandColumns,demandCsv,demandRows,demandWorkspaceRows,hasUnlistedDemandRows,MIN_DECKS,MIN_TOP_DECKS,MIN_TREND_DECKS,
+  type DemandAnalysis,type DemandColumn,type DemandCsv,type DemandRow,type DemandSort,type DemandView,type ParsedDemandCsv,
 } from "../lib/tournament-demand";
 import {cachedTournamentCoverage,compareCachedTournamentDemand,demandSource,runTournamentDemand,type DemandProgress} from "../lib/tournament-run";
 import WorkspaceNav from "./WorkspaceNav";
@@ -53,6 +53,7 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
   const [csv,setCsv]=useState<DemandCsv|null>(null);
   const [uploading,setUploading]=useState(false);
   const [showListed,setShowListed]=useState(false);
+  const [showColumns,setShowColumns]=useState(false);
   const [savingListing,setSavingListing]=useState(false);
   const listingWrite=useRef(false);
   const [view,setView]=useState<DemandView>(defaultDemandView);
@@ -99,14 +100,14 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
     return ()=>{active=false;};
   },[cooldown,view.minimumPlayers]);
 
-  const changeView=(patch: Partial<DemandView>)=>{
+  const changeView=(patch: Partial<DemandView>,resetPage=true)=>{
     const next={...view,...patch};
     setView(next);
-    setPage(1);
+    if (resetPage) setPage(1);
     const cacheKey=scope();
     if (!cacheKey) return;
     viewWrite.current=viewWrite.current.catch(()=>{}).then(()=>saveDemandView(cacheKey,next)).catch(()=>{
-      setWarning("Tournament filters could not be saved in this browser.");
+      setWarning("Tournament view settings could not be saved in this browser.");
     });
   };
 
@@ -231,6 +232,13 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
   const rows=useMemo(()=>showListed
     ? demandRows(cards.listed,{...defaultDemandView,search:view.search,sort:view.sort,direction:view.direction,showUnused:true})
     : demandRows(cards.unlisted,view),[cards,view,showListed]);
+  const visibleColumnKeys=new Set(view.visibleColumns);
+  const visibleColumns=demandColumns.filter(column=>visibleColumnKeys.has(column.key));
+  const showListedColumn=visibleColumnKeys.has("listed");
+  const toggleColumn=(key: DemandColumn, shown: boolean)=>{
+    const next=shown ? [...view.visibleColumns,key] : view.visibleColumns.filter(column=>column!==key);
+    if (next.some(column=>column!=="listed")) changeView({visibleColumns:next},false);
+  };
   const pageCount=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));
   const currentPage=Math.min(page,pageCount);
   const visible=rows.slice((currentPage-1)*PAGE_SIZE,currentPage*PAGE_SIZE);
@@ -300,11 +308,27 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
       {cachedProgress && <RunProgress progress={cachedProgress}/>}
       {csv && <>
         <section className="inventory-panel" aria-label="Tournament CSV rows">
-          <div className="demand-list-views" role="group" aria-label="Listing status">
-            <button className={"button"+(!showListed?" primary":"")} aria-pressed={!showListed} onClick={()=>toggleListedView(false)}>Unlisted</button>
-            <button className={"button"+(showListed?" primary":"")} aria-pressed={showListed} onClick={()=>toggleListedView(true)}>
-              Listed ({compact(cards.listed.length)})
-            </button>
+          <div className="demand-list-views">
+            <div className="demand-list-tabs" role="group" aria-label="Listing status">
+              <button className={"button"+(!showListed?" primary":"")} aria-pressed={!showListed} onClick={()=>toggleListedView(false)}>Unlisted</button>
+              <button className={"button"+(showListed?" primary":"")} aria-pressed={showListed} onClick={()=>toggleListedView(true)}>
+                Listed ({compact(cards.listed.length)})
+              </button>
+            </div>
+            <button type="button" className={"button"+(showColumns?" active":"")} aria-expanded={showColumns} aria-controls="demand-column-picker"
+              onClick={()=>setShowColumns(open=>!open)}><Columns3 size={16}/> Columns</button>
+          </div>
+          <div id="demand-column-picker" hidden={!showColumns}>
+            {showColumns && <div className="demand-column-picker" role="group" aria-label="Visible columns">
+              {demandColumnChoices.map(({key,label})=>{
+                const checked=visibleColumnKeys.has(key);
+                return <label className="check-label" key={key}>
+                  <input type="checkbox" checked={checked} disabled={key!=="listed" && checked && visibleColumns.length===1}
+                    onChange={event=>toggleColumn(key,event.target.checked)}/>
+                  {label}
+                </label>;
+              })}
+            </div>}
           </div>
           <div className="demand-controls">
             <label>Search<input type="search" value={view.search} onChange={event=>changeView({search:event.target.value})}/></label>
@@ -325,16 +349,16 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
             </>}
           </div>
           <div className="table-scroll demand-table"><table>
-            <thead><tr><th scope="col" className="demand-list-check">Listed</th>{demandColumns.map(({key,label})=><th scope="col" key={key}
+            <thead><tr>{showListedColumn && <th scope="col" className="demand-list-check">Listed</th>}{visibleColumns.map(({key,label})=><th scope="col" key={key}
               aria-sort={view.sort===key ? view.direction==="asc"?"ascending":"descending" : "none"}>
               <button type="button" onClick={()=>changeView({sort:key,direction:view.sort===key
                 ? view.direction==="asc"?"desc":"asc" : ["rank","name","set","number"].includes(key)?"asc":"desc"})}>{label}</button>
             </th>)}</tr></thead>
             <tbody>{visible.map(row=><tr key={row.key}>
-              <td className="demand-list-check"><input type="checkbox" checked={showListed} disabled={busy || uploading || savingListing}
+              {showListedColumn && <td className="demand-list-check"><input type="checkbox" checked={showListed} disabled={busy || uploading || savingListing}
                 aria-label={showListed ? "Mark "+row.name+" as unlisted" : "Mark "+row.name+" as listed"}
-                onChange={event=>void changeListed(row,event.target.checked)}/></td>
-              {demandColumns.map(({key})=><td key={key}>
+                onChange={event=>void changeListed(row,event.target.checked)}/></td>}
+              {visibleColumns.map(({key})=><td key={key}>
                 {key==="score" && !row.unscored ? <Score score={row.score} copies={row.copies}/> : valueOf(row,key)}
               </td>)}
             </tr>)}</tbody>
@@ -363,7 +387,7 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
         </div>
         <details className="demand-method muted small">
           <summary>How demand is calculated</summary>
-          <p>Sell priority measures competitive use. It does not predict TCGplayer sales or sale speed. The score weights copies per deck (60%), deck usage (25%), positive usage change (10%), and Top 8 usage (5%). Copies per deck are normalized at four copies. Missing trend or Top 8 data leaves the other weights proportional.</p>
+          <p>Sell priority measures competitive use on a whole-number scale from 0 to 100. It does not predict TCGplayer sales or sale speed. The score weights copies per deck (60%), deck usage (25%), positive usage change (10%), and Top 8 usage (5%). Copies per deck are normalized at four copies. Missing trend or Top 8 data leaves the other weights proportional.</p>
           <p>This analysis used a {activeAnalysis.minimumPlayers}-participant minimum. Trend compares the most recent seven days with the seven days before them. A score needs {MIN_DECKS} valid decks, trend needs {MIN_TREND_DECKS} decks in each period, and Top 8 usage needs {MIN_TOP_DECKS} valid top-eight decks. {activeAnalysis.skipped ? compact(activeAnalysis.skipped)+" tournaments had no valid completed decklists. " : ""}Exports use sell-priority rank and the current filters.</p>
           <a href="https://docs.limitlesstcg.com/developer/tournaments" target="_blank" rel="noreferrer">Limitless tournament data</a>
         </details>
