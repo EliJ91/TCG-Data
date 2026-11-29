@@ -267,11 +267,11 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
               event.currentTarget.value="";
               if (file) void uploadCsv(file);
             }}/>
+          <label className="demand-minimum">Minimum participants<input type="number" min="1" step="1"
+            value={view.minimumPlayers} disabled={busy || !loaded} onChange={event=>changeView({minimumPlayers:event.target.value})}/></label>
           <button className="button" disabled={!loaded || uploading || busy || savingListing} onClick={()=>fileInput.current?.click()}>
             <Upload size={16}/> {uploading ? "Reading CSV…" : csv ? "Replace Tournament CSV" : "Upload Tournament CSV"}
           </button>
-          <label className="demand-minimum">Minimum participants<input type="number" min="1" step="1"
-            value={view.minimumPlayers} disabled={busy || !loaded} onChange={event=>changeView({minimumPlayers:event.target.value})}/></label>
           {refreshProgress && <button className="button" onClick={()=>refreshRun.current?.controller.abort()}>Cancel Refresh</button>}
           {cachedProgress && <button className="button" onClick={()=>cachedRun.current?.controller.abort()}>Cancel Cached Comparison</button>}
           <button className="button" disabled={!loaded || !!cachedProgress || (!!refreshProgress && !canPreview) || uploading || savingListing || !hasUnlisted} onClick={()=>run("cached")}>
