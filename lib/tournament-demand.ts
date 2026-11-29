@@ -19,6 +19,7 @@ export type CatalogSet = {code: string; name: string};
 type Stats = {decks: number; copies: number; top: number; recent: number; prior: number};
 type Counts = {decks: number; top: number; recent: number; prior: number};
 export type ParsedDemandCsv = ReturnType<typeof parseCSV> & {
+  listedRowsSkipped?: number;
   fields: {name:number;set:number;setCode:number;number:number;quantity:number;price:number;type:number;productId:number};
 };
 export type DemandCsv = ParsedDemandCsv & {filename:string;version:string;updatedAt:number};
@@ -141,9 +142,13 @@ export function prepareDemandCsv(text: string): ParsedDemandCsv {
   };
   if (fields.name<0 || (fields.set<0 && fields.setCode<0) || fields.number<0)
     throw new Error("The tournament CSV needs columns for card name, set or set code, and card number.");
-  if (!records.some(row=>row[fields.name]?.trim() && (row[fields.set]?.trim() || row[fields.setCode]?.trim()) && row[fields.number]?.trim()))
+  const tags=find("tags","tag");
+  const eligible=tags<0 ? records : records.filter(row=>
+    !row[tags].split(/[,;|\r\n]+/).some(tag=>tag.trim().toLowerCase()==="listed"));
+  if (!eligible.length) throw new Error('Every row in this CSV is tagged "listed". Choose a CSV with at least one eligible card.');
+  if (!eligible.some(row=>row[fields.name]?.trim() && (row[fields.set]?.trim() || row[fields.setCode]?.trim()) && row[fields.number]?.trim()))
     throw new Error("The tournament CSV needs at least one card with a name, set, and card number.");
-  return {headers,records,fields};
+  return {headers,records:eligible,fields,listedRowsSkipped:records.length-eligible.length};
 }
 
 export function demandInventory(csv: DemandCsv, sets: CatalogSet[]): InventoryCard[] {

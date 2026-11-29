@@ -247,7 +247,9 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
         </div>
       </div>
       <dl className="demand-summary">
-        <div><dt>Tournament CSV</dt><dd>{csv?.filename??"No CSV uploaded"}</dd></div>
+        <div><dt>Tournament CSV</dt><dd>{csv?.filename??"No CSV uploaded"}
+          {!!csv?.listedRowsSkipped && <span className="muted small"> · {compact(csv.listedRowsSkipped)} skipped (listed)</span>}
+        </dd></div>
         <div><dt>Last analysis</dt><dd>{analysis ? new Date(analysis.timestamp).toLocaleString() : "—"}</dd></div>
         <div><dt>Tournaments analyzed</dt><dd>{analysis ? compact(analysis.tournaments.length) : "—"}{analysis?.cachedOnly && <span className="muted small"> (cached)</span>}</dd></div>
         <div><dt>Decks analyzed</dt><dd>{analysis ? compact(analysis.counts.decks) : "—"}</dd></div>

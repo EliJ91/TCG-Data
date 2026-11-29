@@ -83,6 +83,27 @@ test("a tournament CSV imports independently and preserves cards without Product
   assert.throws(()=>demand.prepareDemandCsv("Name,Set,Card Number\nUltra Ball,MEG,"),/at least one card/);
 });
 
+test("tournament CSV skips listed tags and preserves other rows and columns",()=>{
+  const headings="Name,Set Code,Card Number,Tags,Note";
+  const text=[
+    headings,
+    "Ultra Ball,MEG,131, listed ,skip",
+    'Water Energy,SVE,3,"Ready, LISTED; photo | foil",skip',
+    "Exeggutor,SSP,3,unlisted,keep",
+    "Exeggutor,PRE,2,listed later,keep",
+    "Ultra Ball,BRS,150,,listed",
+  ].join("\n");
+  const parsed=demand.prepareDemandCsv(text);
+  assert.deepEqual(parsed.headers,headings.split(","));
+  assert.equal(parsed.listedRowsSkipped,2);
+  assert.deepEqual(parsed.records,[
+    ["Exeggutor","SSP","3","unlisted","keep"],
+    ["Exeggutor","PRE","2","listed later","keep"],
+    ["Ultra Ball","BRS","150","","listed"],
+  ]);
+  assert.throws(()=>demand.prepareDemandCsv("Name,Set,Card Number,Tag\nUltra Ball,MEG,131,listed"),/Every row.*tagged "listed"/);
+});
+
 test("same playable reprints count as one appearance; same-named Pokémon remain separate",()=>{
   const result=analysis();
   assert.equal(result.matching,2);
