@@ -53,11 +53,12 @@ export type DemandView = {
   showUnused: boolean; sort: DemandSort; direction: "asc"|"desc"; exportLimit: string; originalCsv: boolean;
   minimumPlayers: string;
   visibleColumns: DemandColumn[];
+  columnOrderVersion: 1;
 };
 export const defaultDemandView: DemandView = {
   search:"",type:"",minPrice:"",maxPrice:"",minScore:"",maxScore:"",
   showUnused:false,sort:"rank",direction:"asc",exportLimit:"25",originalCsv:false,minimumPlayers:"32",
-  visibleColumns:demandColumnChoices.map(column=>column.key),
+  visibleColumns:demandColumnChoices.map(column=>column.key),columnOrderVersion:1,
 };
 type Json = Record<string,unknown>;
 const record = (value: unknown): Json|null => value && typeof value === "object" && !Array.isArray(value) ? value as Json : null;

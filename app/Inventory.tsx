@@ -1,5 +1,5 @@
 "use client";
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, appHome, inventoryCacheScope } from "../lib/client-api";
 import {
   Layers3,
@@ -14,7 +14,6 @@ import {
   ChevronDown,
   ChevronUp,
   FileSpreadsheet,
-  GripVertical,
   Check,
   AlertCircle,
   Clock3,
@@ -47,6 +46,8 @@ import {
 import { csvInfoField, type Mapping } from "../lib/csv";
 import { runImportWorker } from "../lib/import-client";
 import InventoryCell from "./InventoryCell";
+import ColumnDialog from "./ColumnDialog";
+import Modal from "./Modal";
 import InventoryTagEditor from "./InventoryTagEditor";
 import CardNameLink from "./CardNameLink";
 import WorkspaceNav from "./WorkspaceNav";
@@ -117,58 +118,6 @@ async function api<T = any>(
   if (!response.ok)
     throw Object.assign(new Error(result.error ?? (response.status>=500 ? "The database is temporarily unavailable. Saved inventory stays on this device after its first sync." : "The request could not be completed.")),{status:response.status});
   return result as T;
-}
-function Modal({
-  title,
-  children,
-  onClose,
-  wide = false,
-  error,
-}: {
-  title: ReactNode;
-  children: ReactNode;
-  onClose: () => void;
-  wide?: boolean;
-  error?: string;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  useEffect(() => {
-    const dialog = ref.current;
-    dialog?.showModal();
-    return () => dialog?.close();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      aria-labelledby={titleId}
-      className={wide ? "modal wide" : "modal"}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <div className="modal-heading">
-        <h2 id={titleId}>{title}</h2>
-        <button
-          className="icon-button"
-          aria-label="Close dialog"
-          onClick={onClose}
-        >
-          <X size={20} />
-        </button>
-      </div>
-      {error && (
-        <p className="modal-error" role="alert">
-          {error}
-        </p>
-      )}
-      {children}
-    </dialog>
-  );
 }
 function CategoryFilter({
   column,
@@ -334,10 +283,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
   const [preferencesReady, setPreferencesReady] = useState(false),
     [dataRevision, setDataRevision] = useState(0);
   const [accountReport,setAccountReport]=useState<RecordValue|null>(null), [accountBusy,setAccountBusy]=useState(false), [productDraft,setProductDraft]=useState("");
-  const [saveName, setSaveName] = useState(""),
-    [dragColumn, setDragColumn] = useState<string | null>(null),
-    [dropColumn, setDropColumn] = useState<string | null>(null);
-  const touchDrag = useRef<string | null>(null);
+  const [saveName, setSaveName] = useState("");
   const [card, setCard] = useState<RecordValue | null>(null),
     [cardLoading, setCardLoading] = useState(false);
   const [imagePreview, setImagePreview] = useState<{src: string; name: string; failed?: boolean}|null>(null);
@@ -971,17 +917,6 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
       setCardLoading(false);
     }
   };
-  const moveColumn = (from: string, to: string) => {
-    if (from === to || !visible.some(column => column.key === from) || !visible.some(column => column.key === to)) return;
-    const list = [...settings.visibleColumns],
-      index = list.indexOf(from),
-      target = list.indexOf(to);
-    list.splice(index, 1);
-    list.splice(target, 0, from);
-    changeColumns(list);
-  };
-  const finishColumnDrag = () => {touchDrag.current = null;setDragColumn(null);setDropColumn(null);};
-  const columnAt = (x: number, y: number) => document.elementFromPoint(x,y)?.closest<HTMLElement>("[data-column-key]")?.dataset.columnKey;
   const activeRefresh = refreshRunning || refresh?.status === "running";
   const rowMutationsDisabled = fileBusy || activeRefresh || !!meta?.importing || rowMutationBusy;
   const progress = refresh?.total
@@ -1269,6 +1204,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
                 <button
                   className="button"
                   aria-label="Table columns"
+                  aria-haspopup="dialog"
                   onClick={() => setModal("columns")}
                 >
                   <Columns3 size={16} />
@@ -1950,110 +1886,18 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
         </Modal>
       )}
       {modal === "columns" && (
-        <Modal
-          error={error}
-          title="Table columns"
-          onClose={() => setModal(null)}
-        >
-          <div className="modal-body">
-            <p className="muted small">
-              Drag the grip to move a column into its new position. The top column appears farthest left in the table. Your choices save automatically for your next visit and CSV upload.
-            </p>
-            <div className="column-list">
-              {[
-                ...settings.visibleColumns,
-                ...columns
-                  .map((column) => column.key)
-                  .filter((key) => !settings.visibleColumns.includes(key)),
-              ].filter(key => columns.some(column => column.key === key)).map((key) => {
-                const column = columns.find((item) => item.key === key)!;
-                const shown = settings.visibleColumns.includes(key);
-                const insertEdge = dragColumn && dragColumn !== key && dropColumn === key
-                  ? settings.visibleColumns.indexOf(dragColumn) > settings.visibleColumns.indexOf(key) ? " insert-before" : " insert-after"
-                  : "";
-                return (
-                  <div
-                    key={key}
-                    data-column-key={key}
-                    className={"column-option" + (shown ? " visible" : "") + (dragColumn === key ? " dragging" : "") + insertEdge}
-                  >
-                    <button
-                      className="column-grip"
-                      aria-label={"Drag to reorder " + column.label}
-                      title="Drag to reorder columns. Use the up and down arrow keys to move a column with the keyboard."
-                      disabled={!shown}
-                      onPointerDown={event => {
-                        if (!shown) return;
-                        event.preventDefault();
-                        event.currentTarget.setPointerCapture(event.pointerId);
-                        touchDrag.current = key;setDragColumn(key);setDropColumn(key);
-                      }}
-                      onPointerMove={event => {
-                        if (!touchDrag.current) return;
-                        const target = columnAt(event.clientX, event.clientY);
-                        setDropColumn(target && visible.some(column => column.key === target) ? target : null);
-                        const list = event.currentTarget.closest(".column-list"), bounds = list?.getBoundingClientRect();
-                        if (bounds) list?.scrollBy(0, event.clientY < bounds.top + 32 ? -12 : event.clientY > bounds.bottom - 32 ? 12 : 0);
-                      }}
-                      onPointerUp={event => {
-                        if (!touchDrag.current) return;
-                        const target = columnAt(event.clientX, event.clientY);
-                        if (target) moveColumn(touchDrag.current, target);
-                        finishColumnDrag();
-                        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-                      }}
-                      onPointerCancel={finishColumnDrag}
-                      onKeyDown={event => {
-                        if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
-                        event.preventDefault();
-                        const index = visible.findIndex(column => column.key === key), target = visible[index + (event.key === "ArrowUp" ? -1 : 1)];
-                        if (target) moveColumn(key, target.key);
-                      }}
-                    ><GripVertical size={17} /></button>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={shown}
-                        disabled={shown && visible.length === 1}
-                        onChange={(event) =>
-                          changeColumns(event.target.checked
-                              ? [...settings.visibleColumns, key]
-                              : settings.visibleColumns.filter(
-                                  (item) => item !== key,
-                                ))
-                        }
-                      />
-                      <span>{column.label}</span>
-                    </label>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-          <div className="modal-footer">
-            <button
-              className="button"
-              onClick={() =>
-                changeColumns([...(meta?.headers ?? []).map(csvColumnKey), ...defaults.visibleColumns])
-              }
-            >
-              Reset columns
-            </button>
-            <button
-              className="button primary"
-              disabled={saving || !settings.visibleColumns.length}
-              onClick={() => {
-                setSaving(true);
-                void flushColumns()
-                  .then(() => setModal(null))
-                  .catch(showError)
-                  .finally(() => setSaving(false));
-              }}
-            >
-              Done
-            </button>
-          </div>
-        </Modal>
+        <ColumnDialog columns={columns} visibleColumns={settings.visibleColumns} error={error} saving={saving}
+          onChange={changeColumns}
+          onReset={()=>changeColumns([...(meta?.headers ?? []).map(csvColumnKey),...defaults.visibleColumns])}
+          onClose={()=>setModal(null)}
+          onDone={()=>{
+            setSaving(true);
+            void flushColumns()
+              .then(()=>setModal(null))
+              .catch(showError)
+              .finally(()=>setSaving(false));
+          }}
+        />
       )}
       {modal === "failures" && (
         <Modal error={error} title="Failed Product IDs" onClose={()=>setModal(null)}>

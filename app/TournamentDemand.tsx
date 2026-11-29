@@ -6,10 +6,11 @@ import {appHome,inventoryCacheScope} from "../lib/client-api";
 import {runImportWorker} from "../lib/import-client";
 import {readDemandCsv,readDemandWorkspace,saveDemandAnalysis,saveDemandCsv,saveDemandView,setDemandRowListed} from "../lib/tournament-cache";
 import {
-  defaultDemandView,demandColumnChoices,demandColumns,demandCsv,demandRows,demandWorkspaceRows,hasUnlistedDemandRows,MIN_DECKS,MIN_TOP_DECKS,MIN_TREND_DECKS,
+  defaultDemandView,demandColumnChoices,demandCsv,demandRows,demandWorkspaceRows,hasUnlistedDemandRows,MIN_DECKS,MIN_TOP_DECKS,MIN_TREND_DECKS,
   type DemandAnalysis,type DemandColumn,type DemandCsv,type DemandRow,type DemandSort,type DemandView,type ParsedDemandCsv,
 } from "../lib/tournament-demand";
 import {cachedTournamentCoverage,compareCachedTournamentDemand,demandSource,runTournamentDemand,type DemandProgress} from "../lib/tournament-run";
+import ColumnDialog from "./ColumnDialog";
 import WorkspaceNav from "./WorkspaceNav";
 
 type ActiveRun = {controller: AbortController; finished?: Promise<void>};
@@ -78,7 +79,12 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
       if (controller.signal.aborted) return;
       setCsv(saved.csv??null);
       setAnalysis(saved.analysis??null);
-      if (saved.view) setView({...defaultDemandView,...saved.view});
+      if (saved.view) {
+        const restored={...defaultDemandView,...saved.view};
+        if (saved.view.columnOrderVersion!==1)
+          restored.visibleColumns=defaultDemandView.visibleColumns.filter(key=>restored.visibleColumns.includes(key));
+        setView(restored);
+      }
     }).catch(()=>{if (!controller.signal.aborted) setWarning("Tournament analysis storage is unavailable in this browser.");})
       .finally(()=>{if (!controller.signal.aborted) setLoaded(true);});
     else setLoaded(true);
@@ -232,13 +238,11 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
   const rows=useMemo(()=>showListed
     ? demandRows(cards.listed,{...defaultDemandView,search:view.search,sort:view.sort,direction:view.direction,showUnused:true})
     : demandRows(cards.unlisted,view),[cards,view,showListed]);
-  const visibleColumnKeys=new Set(view.visibleColumns);
-  const visibleColumns=demandColumns.filter(column=>visibleColumnKeys.has(column.key));
-  const showListedColumn=visibleColumnKeys.has("listed");
-  const toggleColumn=(key: DemandColumn, shown: boolean)=>{
-    const next=shown ? [...view.visibleColumns,key] : view.visibleColumns.filter(column=>column!==key);
-    if (next.some(column=>column!=="listed")) changeView({visibleColumns:next},false);
-  };
+  const visibleColumns=view.visibleColumns.flatMap(key=>{
+    const column=demandColumnChoices.find(choice=>choice.key===key);
+    return column ? [column] : [];
+  });
+  const changeColumns=(visibleColumns: DemandColumn[])=>changeView({visibleColumns},false);
   const pageCount=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));
   const currentPage=Math.min(page,pageCount);
   const visible=rows.slice((currentPage-1)*PAGE_SIZE,currentPage*PAGE_SIZE);
@@ -315,20 +319,9 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
                 Listed ({compact(cards.listed.length)})
               </button>
             </div>
-            <button type="button" className={"button"+(showColumns?" active":"")} aria-expanded={showColumns} aria-controls="demand-column-picker"
-              onClick={()=>setShowColumns(open=>!open)}><Columns3 size={16}/> Columns</button>
-          </div>
-          <div id="demand-column-picker" hidden={!showColumns}>
-            {showColumns && <div className="demand-column-picker" role="group" aria-label="Visible columns">
-              {demandColumnChoices.map(({key,label})=>{
-                const checked=visibleColumnKeys.has(key);
-                return <label className="check-label" key={key}>
-                  <input type="checkbox" checked={checked} disabled={key!=="listed" && checked && visibleColumns.length===1}
-                    onChange={event=>toggleColumn(key,event.target.checked)}/>
-                  {label}
-                </label>;
-              })}
-            </div>}
+            <button type="button" className="button" aria-label="Table columns" aria-haspopup="dialog" onClick={()=>setShowColumns(true)}>
+              <Columns3 size={16}/> <span className="optional-label">Columns</span>
+            </button>
           </div>
           <div className="demand-controls">
             <label>Search<input type="search" value={view.search} onChange={event=>changeView({search:event.target.value})}/></label>
@@ -349,18 +342,18 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
             </>}
           </div>
           <div className="table-scroll demand-table"><table>
-            <thead><tr>{showListedColumn && <th scope="col" className="demand-list-check">Listed</th>}{visibleColumns.map(({key,label})=><th scope="col" key={key}
-              aria-sort={view.sort===key ? view.direction==="asc"?"ascending":"descending" : "none"}>
-              <button type="button" onClick={()=>changeView({sort:key,direction:view.sort===key
-                ? view.direction==="asc"?"desc":"asc" : ["rank","name","set","number"].includes(key)?"asc":"desc"})}>{label}</button>
-            </th>)}</tr></thead>
+            <thead><tr>{visibleColumns.map(({key,label})=>key==="listed"
+              ? <th scope="col" key={key} className="demand-list-check">{label}</th>
+              : <th scope="col" key={key} aria-sort={view.sort===key ? view.direction==="asc"?"ascending":"descending" : "none"}>
+                <button type="button" onClick={()=>changeView({sort:key,direction:view.sort===key
+                  ? view.direction==="asc"?"desc":"asc" : ["rank","name","set","number"].includes(key)?"asc":"desc"})}>{label}</button>
+              </th>)}</tr></thead>
             <tbody>{visible.map(row=><tr key={row.key}>
-              {showListedColumn && <td className="demand-list-check"><input type="checkbox" checked={showListed} disabled={busy || uploading || savingListing}
-                aria-label={showListed ? "Mark "+row.name+" as unlisted" : "Mark "+row.name+" as listed"}
-                onChange={event=>void changeListed(row,event.target.checked)}/></td>}
-              {visibleColumns.map(({key})=><td key={key}>
-                {key==="score" && !row.unscored ? <Score score={row.score} copies={row.copies}/> : valueOf(row,key)}
-              </td>)}
+              {visibleColumns.map(({key})=>key==="listed"
+                ? <td key={key} className="demand-list-check"><input type="checkbox" checked={showListed} disabled={busy || uploading || savingListing}
+                  aria-label={showListed ? "Mark "+row.name+" as unlisted" : "Mark "+row.name+" as listed"}
+                  onChange={event=>void changeListed(row,event.target.checked)}/></td>
+                : <td key={key}>{key==="score" && !row.unscored ? <Score score={row.score} copies={row.copies}/> : valueOf(row,key)}</td>)}
             </tr>)}</tbody>
           </table>{!visible.length && <p className="demand-empty muted">
             {showListed && !cards.listed.length ? "No listed cards." : !showListed && !hasUnlisted
@@ -396,5 +389,12 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
         {csv ? "Compare with cached decklists or refresh tournament data to calculate demand." : "Upload a CSV with card names, sets, and collector numbers to get started."}
       </p>}
     </main>
+    {showColumns && <ColumnDialog columns={demandColumnChoices} visibleColumns={view.visibleColumns}
+      canHideColumn={key=>key==="listed" || visibleColumns.some(column=>column.key!=="listed" && column.key!==key)}
+      onChange={changeColumns}
+      onReset={()=>changeColumns(defaultDemandView.visibleColumns)}
+      onClose={()=>setShowColumns(false)}
+      onDone={()=>{void viewWrite.current.then(()=>setShowColumns(false));}}
+    />}
   </div>;
 }
