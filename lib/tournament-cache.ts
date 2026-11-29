@@ -42,6 +42,7 @@ export const saveDemandCsv = (scope: string, value: DemandCsv) =>
 
 export async function saveDemandAnalysis(scope: string, value: DemandAnalysis) {
   await request("workspace",store=>store.put(value,[scope,"csv-analysis"]),"readwrite");
+  if (value.cachedOnly) return;
   // Trim older public standings only after the new comparison is durably saved.
   const db=await openDemandCache().catch(()=>null);
   if (!db) return;

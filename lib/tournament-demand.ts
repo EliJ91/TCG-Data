@@ -35,6 +35,7 @@ export type DemandAnalysis = {
   inventory: {filename: string; version: string; updatedAt: number|null; headers: string[]};
   matching: number; rows: DemandRow[]; skipped: number; minimumPlayers: number;
   stats: [string,Stats][];
+  cachedOnly?: true;
 };
 export type DemandSort = "rank"|"name"|"set"|"number"|"quantity"|"price"|"usage"|"average"|"copies"|"top"|"trend"|"score";
 export type DemandView = {

@@ -7,13 +7,21 @@ const repo=fileURLToPath(new URL("../",import.meta.url));
 const bundle=await build({
   stdin:{contents:`
     export * from "./lib/tournament-demand";
-    export { listDemandTournaments, demandSource } from "./lib/tournament-run";
+    export { listDemandTournaments, demandSource, compareCachedTournamentDemand, cachedTournamentCoverage } from "./lib/tournament-run";
+    export { seedDecks } from "./lib/tournament-cache";
     export { tournamentSource } from "./lib/tournament-source";
     export { parseCSV } from "./lib/csv";
   `,resolveDir:repo,loader:"ts"},bundle:true,format:"esm",write:false,platform:"node",
   plugins:[{name:"worker-env",setup(builder){
     builder.onResolve({filter:/^cloudflare:workers$/},()=>({namespace:"test",path:"env"}));
     builder.onLoad({filter:/.*/,namespace:"test"},()=>({contents:"export const env = {};"}));
+    builder.onResolve({filter:/^\.\/lib\/tournament-cache$|^\.\/tournament-cache$/},()=>({namespace:"cache",path:"storage"}));
+    builder.onLoad({filter:/.*/,namespace:"cache"},()=>({contents:`
+      let saved=[];
+      export const seedDecks=events=>{saved=events;};
+      export const readTournamentDecks=async()=>saved;
+      export const saveTournamentDecks=async()=>{throw new Error("Expected the cache to stay unchanged.");};
+    `}));
   }}],
 });
 const demand=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
@@ -130,6 +138,55 @@ test("tournament pagination enforces the date and player cutoffs",async()=>{
   },now,()=>{});
   assert.deepEqual(calls,["1","2"]);
   assert.deepEqual(parsed.map(event=>event.id),[page[0].id,previous.id]);
+});
+
+test("cached comparison uses only eligible stored decklists and never requests tournaments or standings",async()=>{
+  demand.seedDecks([
+    {...earlier,savedAt:now-9*demand.DAY},{...current,savedAt:now-2*demand.DAY},
+    {...current,id:id(3),date:date(31)},{...current,id:id(4),date:date(-1)},
+    {...current,id:id(5),players:31},{...current,id:id(6),decks:[]},
+  ]);
+  assert.deepEqual(await demand.cachedTournamentCoverage(32,now),{tournaments:2,decks:64,latest:current.date});
+  const calls=[];
+  const result=await demand.compareCachedTournamentDemand(snapshot,async path=>{
+    calls.push(path);
+    if (path==="sets") return sets.map(set=>({...set,region:"int"}));
+    if (path==="catalog") return printings.map(card=>({...card,data_id:card.dataId,card_type:card.type,region:"int",language:"en"}));
+    if (path==="standard") return {prints:[...standard],total:standard.size};
+    throw new Error("Unexpected request: "+path);
+  },()=>{},new AbortController().signal,32,now);
+  assert.deepEqual(calls,["sets","catalog","standard"]);
+  assert.equal(result.cachedOnly,true);
+  assert.equal(result.counts.decks,64);
+  assert.equal(result.rows[0].copies,96);
+  assert.deepEqual(result.tournaments.map(event=>event.id),[current.id,earlier.id]);
+  await assert.rejects(demand.compareCachedTournamentDemand(snapshot,async()=>{
+    assert.fail("An empty cache must not trigger any requests.");
+  },()=>{},new AbortController().signal,33,now),/No cached decklists/);
+});
+
+test("a tournament cooldown exposes the wait and holds refresh requests until a preview finishes",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","Date"],now});
+  let requests=0;
+  t.mock.method(globalThis,"fetch",async ()=>{
+    requests++;
+    return requests===1 ? Response.json({data:[],delay:5000}) : Response.json([]);
+  });
+  const progress=[];
+  let finishPreview;
+  const preview=new Promise(resolve=>{finishPreview=resolve;});
+  const source=demand.demandSource(new AbortController().signal,value=>progress.push(value),()=>preview);
+  await source("list");
+  const standings=source("standings",{id:current.id});
+  assert.equal(progress.at(-1).waitingOn,"tournaments");
+  assert.equal(progress.at(-1).resumesAt,now+5000);
+  t.mock.timers.tick(5000);
+  await Promise.resolve();
+  assert.equal(requests,1);
+  finishPreview();
+  await standings;
+  assert.equal(requests,2);
+  assert.equal(progress.at(-1).waitingOn,undefined);
 });
 
 test("the Limitless proxy streams standings, carries rate limits, and reports errors",async()=>{

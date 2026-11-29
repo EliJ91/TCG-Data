@@ -6,7 +6,9 @@ import {
 } from "./tournament-demand";
 import { readTournamentDecks, saveTournamentDecks } from "./tournament-cache";
 
-type Progress = {text: string; complete?: number; total?: number; resumesAt?: number};
+export type DemandProgress = {
+  text: string; complete?: number; total?: number; resumesAt?: number; waitingOn?: "tournaments"|"catalog";
+};
 type Source = (path: string, params?: Record<string,string>)=>Promise<unknown>;
 
 function wait(delay: number, signal: AbortSignal) {
@@ -24,15 +26,18 @@ function wait(delay: number, signal: AbortSignal) {
   });
 }
 
-export function demandSource(signal: AbortSignal, progress: (progress: Progress)=>void): Source {
+export function demandSource(signal: AbortSignal, progress: (progress: DemandProgress)=>void, beforeResume?: ()=>Promise<void>): Source {
   const readyAt={tournaments:0,catalog:0};
   return async (path,params={})=>{
     const bucket=path==="list" || path==="standings" ? "tournaments" : "catalog";
     for (let attempt=0;;attempt++) {
       const remaining=readyAt[bucket]-Date.now();
       if (remaining>0) {
-        progress({text:"Waiting for Limitless’s rate limit to reset.",resumesAt:readyAt[bucket]});
+        progress({text:"Waiting for Limitless’s rate limit to reset.",resumesAt:readyAt[bucket],waitingOn:bucket});
         await wait(remaining,signal);
+        await beforeResume?.();
+        signal.throwIfAborted();
+        progress({text:"Resuming Limitless requests…"});
       }
       let response: Response;
       try {
@@ -66,7 +71,7 @@ export function demandSource(signal: AbortSignal, progress: (progress: Progress)
   };
 }
 
-export async function listDemandTournaments(source: Source, asOf: number, progress: (value: Progress)=>void, minimumPlayers=32) {
+export async function listDemandTournaments(source: Source, asOf: number, progress: (value: DemandProgress)=>void, minimumPlayers=32) {
   const found=new Map<string,Tournament>();
   const seen=new Set<string>();
   const cutoff=asOf-30*DAY;
@@ -88,7 +93,7 @@ export async function listDemandTournaments(source: Source, asOf: number, progre
 }
 
 export async function runTournamentDemand(csv: DemandCsv, source: Source,
-  progress: (value: Progress)=>void, signal: AbortSignal, minimumPlayers: number, asOf=Date.now()) {
+  progress: (value: DemandProgress)=>void, signal: AbortSignal, minimumPlayers: number, asOf=Date.now()) {
   const tournaments=await listDemandTournaments(source,asOf,progress,minimumPlayers);
   if (!tournaments.length) throw new Error("No Standard tournaments with at least "+minimumPlayers+" players were found in the last 30 days.");
   const cached=new Map((await readTournamentDecks()).map(event=>[event.id,event]));
@@ -103,6 +108,38 @@ export async function runTournamentDemand(csv: DemandCsv, source: Source,
     if (!canReuse && decks.length) await saveTournamentDecks({...event,decks,savedAt:Date.now()});
     events.push({...event,decks});
   }
+  return compareTournamentDemand(csv,events,source,progress,signal,minimumPlayers,asOf);
+}
+
+async function eligibleCachedTournaments(minimumPlayers: number, asOf: number) {
+  const cutoff=asOf-30*DAY;
+  return (await readTournamentDecks()).filter(event=>{
+    const date=Date.parse(event.date);
+    return event.decks.length>0 && event.players>=minimumPlayers && date>=cutoff && date<=asOf;
+  }).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));
+}
+
+export async function cachedTournamentCoverage(minimumPlayers: number, asOf=Date.now()) {
+  const events=await eligibleCachedTournaments(minimumPlayers,asOf);
+  return {
+    tournaments:events.length,
+    decks:events.reduce((total,event)=>total+event.decks.length,0),
+    latest:events[0]?.date,
+  };
+}
+
+export async function compareCachedTournamentDemand(csv: DemandCsv, source: Source,
+  progress: (value: DemandProgress)=>void, signal: AbortSignal, minimumPlayers: number, asOf=Date.now()) {
+  progress({text:"Reading cached tournament decklists…"});
+  const events=await eligibleCachedTournaments(minimumPlayers,asOf);
+  if (!events.length) throw new Error("No cached decklists match the last 30 days and your minimum participants setting. Use Refresh Decklists and Analyze to load them.");
+  const analysis=await compareTournamentDemand(csv,events,source,progress,signal,minimumPlayers,asOf);
+  return {...analysis,cachedOnly:true as const};
+}
+
+async function compareTournamentDemand(csv: DemandCsv, events: TournamentDecks[], source: Source,
+  progress: (value: DemandProgress)=>void, signal: AbortSignal, minimumPlayers: number, asOf: number) {
+  signal.throwIfAborted();
   if (events.every(event=>!event.decks.length)) throw new Error("No valid completed decklists were available for these tournaments.");
   progress({text:"Checking card printings and reprints…"});
   const inventory=demandInventory(csv,parseCatalogSets(await source("sets")));
