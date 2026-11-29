@@ -1,14 +1,13 @@
 "use client";
 
 import {useEffect,useMemo,useRef,useState} from "react";
-import {Download,Layers3,RefreshCw} from "lucide-react";
-import {apiFetch,appHome,inventoryCacheScope} from "../lib/client-api";
-import {readInventoryCache,synchronizeInventory} from "../lib/inventory-cache";
-import type {SyncMetadata} from "../lib/local-inventory";
-import {readDemandWorkspace,saveDemandAnalysis,saveDemandView} from "../lib/tournament-cache";
+import {Download,Layers3,RefreshCw,Upload} from "lucide-react";
+import {appHome,inventoryCacheScope} from "../lib/client-api";
+import {runImportWorker} from "../lib/import-client";
+import {readDemandCsv,readDemandWorkspace,saveDemandAnalysis,saveDemandCsv,saveDemandView} from "../lib/tournament-cache";
 import {
   defaultDemandView,demandColumns,demandCsv,demandRows,MIN_DECKS,MIN_TOP_DECKS,MIN_TREND_DECKS,
-  type DemandAnalysis,type DemandRow,type DemandSort,type DemandView,
+  type DemandAnalysis,type DemandCsv,type DemandRow,type DemandSort,type DemandView,type ParsedDemandCsv,
 } from "../lib/tournament-demand";
 import {demandSource,runTournamentDemand} from "../lib/tournament-run";
 import WorkspaceNav from "./WorkspaceNav";
@@ -20,13 +19,6 @@ const percent=new Intl.NumberFormat(undefined,{style:"percent",maximumFractionDi
 const number=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
 const compact=(value: number)=>value.toLocaleString();
 const message=(error: unknown)=>error instanceof Error ? error.message : String(error);
-
-async function inventoryApi<T>(path: string, signal?: AbortSignal) {
-  const response=await apiFetch("/api/"+path,{signal});
-  const payload=await response.json() as T & {error?:string};
-  if (!response.ok) throw new Error(payload?.error??"Could not load the current inventory.");
-  return payload as T;
-}
 
 function valueOf(row: DemandRow,key: DemandSort) {
   const value=row[key];
@@ -46,7 +38,8 @@ function Score({score,copies}: {score: number|null;copies: number}) {
 
 export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()=>void;legacyScope?:string}) {
   const [analysis,setAnalysis]=useState<DemandAnalysis|null>(null);
-  const [inventory,setInventory]=useState<SyncMetadata|null>(null);
+  const [csv,setCsv]=useState<DemandCsv|null>(null);
+  const [uploading,setUploading]=useState(false);
   const [view,setView]=useState<DemandView>(defaultDemandView);
   const [page,setPage]=useState(1);
   const [loaded,setLoaded]=useState(false);
@@ -54,6 +47,7 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
   const [warning,setWarning]=useState("");
   const [progress,setProgress]=useState<Progress|null>(null);
   const running=useRef<AbortController|null>(null);
+  const fileInput=useRef<HTMLInputElement>(null);
   const viewWrite=useRef<Promise<unknown>>(Promise.resolve());
   const scope=()=>legacyScope??inventoryCacheScope();
 
@@ -62,14 +56,12 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
     const controller=new AbortController();
     if (cacheKey) void readDemandWorkspace(cacheKey).then(saved=>{
       if (controller.signal.aborted) return;
+      setCsv(saved.csv??null);
       setAnalysis(saved.analysis??null);
       if (saved.view) setView({...defaultDemandView,...saved.view});
     }).catch(()=>{if (!controller.signal.aborted) setWarning("Tournament analysis storage is unavailable in this browser.");})
       .finally(()=>{if (!controller.signal.aborted) setLoaded(true);});
     else setLoaded(true);
-    void inventoryApi<SyncMetadata>("sync/meta",controller.signal).then(data=>{
-      if (!controller.signal.aborted) setInventory(data);
-    }).catch(()=>{if (!controller.signal.aborted) setWarning("The current inventory could not be checked. A saved analysis is still available if present.");});
     return ()=>{
       controller.abort();
       running.current?.abort();
@@ -87,8 +79,27 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
     });
   };
 
+  const uploadCsv=async (file: File)=>{
+    if (!loaded || uploading || running.current) return;
+    const cacheKey=scope();
+    if (!cacheKey) {setError("Sign in to upload a tournament CSV.");return;}
+    setUploading(true);
+    setError("");
+    setWarning("");
+    try {
+      const parsed=await runImportWorker<ParsedDemandCsv>(await file.text(),"tournament");
+      const next={...parsed,filename:file.name,version:crypto.randomUUID(),updatedAt:Date.now()};
+      await saveDemandCsv(cacheKey,next);
+      setCsv(next);
+    } catch (problem) {
+      setError(message(problem));
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const run=async ()=>{
-    if (running.current || !loaded) return;
+    if (running.current || !loaded || uploading || !csv) return;
     const minimumPlayers=Number(view.minimumPlayers);
     if (!Number.isSafeInteger(minimumPlayers) || minimumPlayers<1) {
       setError("Enter a positive whole number for minimum participants.");
@@ -100,19 +111,19 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
     running.current=controller;
     setError("");
     setWarning("");
-    setProgress({text:"Loading your saved inventory…"});
+    setProgress({text:"Loading your tournament CSV…"});
     const perform=async ()=>{
-      const cached=await readInventoryCache(cacheKey).catch(()=>null);
-      const source=await synchronizeInventory(path=>inventoryApi(path,controller.signal),cacheKey,cached);
-      if (!source.meta.version || !source.cards.length) throw new Error("Import a SortSwift inventory before running tournament analysis.");
-      setInventory(source.meta);
+      const source=await readDemandCsv(cacheKey);
+      controller.signal.throwIfAborted();
+      if (!source) throw new Error("Upload a tournament CSV before running analysis.");
+      setCsv(source);
       const next=await runTournamentDemand(source,demandSource(controller.signal,setProgress),setProgress,controller.signal,minimumPlayers);
       controller.signal.throwIfAborted();
       await saveDemandAnalysis(cacheKey,next);
       setAnalysis(next);
       setPage(1);
-      const current=await inventoryApi<SyncMetadata>("sync/meta",controller.signal).catch(()=>null);
-      if (current && !controller.signal.aborted) setInventory(current);
+      const current=await readDemandCsv(cacheKey).catch(()=>null);
+      if (current && !controller.signal.aborted) setCsv(current);
     };
     try {
       if (navigator.locks) await navigator.locks.request("tournament-demand:"+cacheKey,{ifAvailable:true},async lock=>{
@@ -131,7 +142,7 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
   const rows=useMemo(()=>demandRows(analysis?.rows??[],view),[analysis,view]);
   const pageCount=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));
   const visible=rows.slice((page-1)*PAGE_SIZE,page*PAGE_SIZE);
-  const stale=analysis && inventory && (analysis.inventory.version!==inventory.version || analysis.inventory.updatedAt!==inventory.updatedAt);
+  const stale=analysis && csv && analysis.inventory.version!==csv.version;
   const download=()=>{
     if (!analysis) return;
     const data=demandCsv(analysis,rows,view.exportLimit,view.originalCsv);
@@ -152,24 +163,33 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
     <main className="demand-page">
       <WorkspaceNav current="demand"/>
       <div className="page-heading">
-        <div><h1>Tournament Demand</h1><p>Rank your inventory by competitive play in the last 30 days of Pokémon TCG Standard.</p></div>
+        <div><h1>Tournament Demand</h1><p>Compare your tournament CSV with the last 30 days of Pokémon TCG Standard play.</p></div>
         <div className="actions">
+          <input ref={fileInput} type="file" accept=".csv,text/csv" aria-label="Tournament CSV" hidden
+            onChange={event=>{
+              const file=event.currentTarget.files?.[0];
+              event.currentTarget.value="";
+              if (file) void uploadCsv(file);
+            }}/>
+          <button className="button" disabled={!loaded || uploading || !!progress} onClick={()=>fileInput.current?.click()}>
+            <Upload size={16}/> {uploading ? "Reading CSV…" : csv ? "Replace Tournament CSV" : "Upload Tournament CSV"}
+          </button>
           <label className="demand-minimum">Minimum participants<input type="number" min="1" step="1"
             value={view.minimumPlayers} disabled={!!progress || !loaded} onChange={event=>changeView({minimumPlayers:event.target.value})}/></label>
           {progress && <button className="button" onClick={()=>running.current?.abort()}>Cancel</button>}
-          <button className="button primary" disabled={!loaded||!!progress||inventory?.version===""} onClick={()=>void run()}>
+          <button className="button primary" disabled={!loaded || !!progress || uploading || !csv} onClick={()=>void run()}>
             <RefreshCw size={16}/> Run Tournament Analysis
           </button>
         </div>
       </div>
       <dl className="demand-summary">
-        <div><dt>Inventory filename</dt><dd>{inventory?.filename??analysis?.inventory.filename??"No CSV imported"}</dd></div>
+        <div><dt>Tournament CSV</dt><dd>{csv?.filename??"No CSV uploaded"}</dd></div>
         <div><dt>Last analysis</dt><dd>{analysis ? new Date(analysis.timestamp).toLocaleString() : "—"}</dd></div>
         <div><dt>Tournaments analyzed</dt><dd>{analysis ? compact(analysis.tournaments.length) : "—"}</dd></div>
         <div><dt>Decks analyzed</dt><dd>{analysis ? compact(analysis.counts.decks) : "—"}</dd></div>
         <div><dt>Matching inventory cards</dt><dd>{analysis ? compact(analysis.matching) : "—"}</dd></div>
       </dl>
-      {stale && <p className="banner notice" role="status">Inventory has changed. These results use the previous inventory snapshot ({analysis.inventory.filename}). Run Tournament Analysis to compare the current inventory.</p>}
+      {stale && <p className="banner notice" role="status">The tournament CSV has changed. These results are for {analysis.inventory.filename}. Run Tournament Analysis to use {csv.filename}.</p>}
       {warning && <p className="banner notice" role="status">{warning}</p>}
       {error && <p className="banner error" role="alert">{error}{analysis ? " Your previous results are still available." : ""}</p>}
       {progress && <div className="demand-progress" role="status">
@@ -230,7 +250,7 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
         </details>
       </>}
       {!analysis && loaded && !progress && <p className="demand-empty muted">
-        {inventory?.version==="" ? "Import an inventory on the Inventory page to get started." : "Run Tournament Analysis to compare your inventory with recent competitive decklists."}
+        {csv ? "Run Tournament Analysis to compare this CSV with recent competitive decklists." : "Upload a CSV with card names, sets, and collector numbers to get started."}
       </p>}
     </main>
   </div>;

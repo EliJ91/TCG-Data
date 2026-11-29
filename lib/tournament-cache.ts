@@ -1,4 +1,4 @@
-import { DAY, type DemandAnalysis, type DemandView, type TournamentDecks } from "./tournament-demand";
+import { DAY, type DemandAnalysis, type DemandCsv, type DemandView, type TournamentDecks } from "./tournament-demand";
 
 export type CachedTournament = TournamentDecks & {savedAt: number};
 
@@ -27,15 +27,21 @@ async function request<T>(name: string, operation: (store: IDBObjectStore)=>IDBR
 }
 
 export async function readDemandWorkspace(scope: string) {
-  const [analysis,view]=await Promise.all([
-    request<DemandAnalysis|undefined>("workspace",store=>store.get([scope,"analysis"])),
+  const [csv,analysis,view]=await Promise.all([
+    readDemandCsv(scope),
+    request<DemandAnalysis|undefined>("workspace",store=>store.get([scope,"csv-analysis"])),
     request<DemandView|undefined>("workspace",store=>store.get([scope,"settings"])),
   ]);
-  return {analysis,view};
+  return {csv,analysis,view};
 }
 
+export const readDemandCsv = (scope: string) =>
+  request<DemandCsv|undefined>("workspace",store=>store.get([scope,"csv"]));
+export const saveDemandCsv = (scope: string, value: DemandCsv) =>
+  request("workspace",store=>store.put(value,[scope,"csv"]),"readwrite");
+
 export async function saveDemandAnalysis(scope: string, value: DemandAnalysis) {
-  await request("workspace",store=>store.put(value,[scope,"analysis"]),"readwrite");
+  await request("workspace",store=>store.put(value,[scope,"csv-analysis"]),"readwrite");
   // Trim older public standings only after the new comparison is durably saved.
   const db=await openDemandCache().catch(()=>null);
   if (!db) return;

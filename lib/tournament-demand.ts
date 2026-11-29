@@ -1,6 +1,5 @@
-import { csvCell } from "./csv";
+import { csvCell, csvQuantity, mapColumns, parseCSV, productIdFrom } from "./csv";
 import { numericFilterValue, normalizeLabel } from "./domain";
-import type { InventorySnapshot } from "./local-inventory";
 
 export const DAY = 86_400_000;
 export const MIN_DECKS = 32;
@@ -19,9 +18,13 @@ export type CatalogCard = Printing & {dataId: number|null; productId: string|nul
 export type CatalogSet = {code: string; name: string};
 type Stats = {decks: number; copies: number; top: number; recent: number; prior: number};
 type Counts = {decks: number; top: number; recent: number; prior: number};
+export type ParsedDemandCsv = ReturnType<typeof parseCSV> & {
+  fields: {name:number;set:number;setCode:number;number:number;quantity:number;price:number;type:number;productId:number};
+};
+export type DemandCsv = ParsedDemandCsv & {filename:string;version:string;updatedAt:number};
 type InventoryCard = {
   key: string; name: string; set: string; number: string; quantity: number; price: number|null;
-  productId: string; print: string|null; type: CardType|null; originals: string[];
+  productId: string; print: string|null; type: CardType|null; original: string[];
 };
 export type DemandRow = Omit<InventoryCard,"print"|"productId"> & {
   rank: number|null; usage: number|null; average: number|null; copies: number;
@@ -121,7 +124,28 @@ export function parseCatalogCards(value: unknown): CatalogCard[] {
   });
 }
 
-export function demandInventory(snapshot: InventorySnapshot, sets: CatalogSet[]): InventoryCard[] {
+export function prepareDemandCsv(text: string): ParsedDemandCsv {
+  const {headers,records}=parseCSV(text);
+  const byLabel=new Map(headers.map((header,index)=>[normalizeLabel(header),index]));
+  const find=(...labels: string[])=>labels.map(label=>byLabel.get(label)).find(index=>index!==undefined)??-1;
+  const fields={
+    name:find("name","cardname","productname"),
+    set:find("set","setname","expansion","expansionname"),
+    setCode:find("setcode","expansioncode"),
+    number:find("cardnumber","collectornumber","collectorno","collector","number","card"),
+    quantity:headers.indexOf(mapColumns(headers).quantity??""),
+    price:find("marketprice","sortswiftmarketprice","tcgmarketplaceprice","tcgplayermarketprice"),
+    type:find("cardtype","supertype","producttype"),
+    productId:find("idproduct","productid","tcgplayerproductid","producturl","tcgplayerurl"),
+  };
+  if (fields.name<0 || (fields.set<0 && fields.setCode<0) || fields.number<0)
+    throw new Error("The tournament CSV needs columns for card name, set or set code, and card number.");
+  if (!records.some(row=>row[fields.name]?.trim() && (row[fields.set]?.trim() || row[fields.setCode]?.trim()) && row[fields.number]?.trim()))
+    throw new Error("The tournament CSV needs at least one card with a name, set, and card number.");
+  return {headers,records,fields};
+}
+
+export function demandInventory(csv: DemandCsv, sets: CatalogSet[]): InventoryCard[] {
   const aliases=new Map<string,Set<string>>();
   for (const {code,name} of sets) for (const label of [code,name]) {
     const key=nameKey(label);
@@ -129,23 +153,16 @@ export function demandInventory(snapshot: InventorySnapshot, sets: CatalogSet[])
     known.add(code);
     aliases.set(key,known);
   }
-  const headers=snapshot.meta.headers;
-  const column=(...names: string[]) => names.map(name=>headers.find(header=>normalizeLabel(header)===name)).find(Boolean);
-  const setCode=column("setcode","expansioncode");
-  const priceColumn=column("marketprice","sortswiftmarketprice","tcgmarketplaceprice","tcgplayermarketprice");
-  const typeColumn=column("cardtype","supertype","producttype");
-  return snapshot.cards.map(row=>{
-    const info=JSON.parse(row.info) as {name?:string;set?:string;number?:string;productId?:string};
-    const raw=JSON.parse(row.raw) as Record<string,string>;
-    const name=info.name ?? "", set=info.set ?? "", number=info.number ?? "";
-    const possible=[setCode ? raw[setCode] : "",set,set.replace(/^[A-Z][A-Z\d]{0,12}:\s*/i,"")];
+  const {fields,records}=csv;
+  return records.map((row,index)=>{
+    const cell=(field: keyof typeof fields)=>row[fields[field]]?.trim()??"";
+    const name=cell("name"), setCode=cell("setCode"), set=cell("set")||setCode, number=cell("number");
+    const possible=[setCode,set,set.replace(/^[A-Z][A-Z\d]{0,12}:\s*/i,"")];
     const codes=new Set(possible.flatMap(label=>[...(aliases.get(nameKey(label))??[])]));
     const key=codes.size===1 && number ? printKey([...codes][0],number) : "";
-    const price=priceColumn ? numericFilterValue(raw[priceColumn]) : null;
-    return {key:row.key,name,set,number,quantity:row.quantity,price:price!==null&&price>=0 ? price : null,
-      productId:info.productId || row.marketProduct || row.mappedProduct || "",
-      print:validPrintKey(key) ? key : null,type:typeColumn ? typeOf(raw[typeColumn]) : null,
-      originals:[row.raw,...(row.originals??[]).map(original=>original.raw)]};
+    const price=numericFilterValue(cell("price"));
+    return {key:String(index),name,set,number,quantity:csvQuantity(cell("quantity")),price:price!==null&&price>=0 ? price : null,
+      productId:productIdFrom(cell("productId")),print:validPrintKey(key) ? key : null,type:typeOf(cell("type")),original:row};
   });
 }
 
@@ -173,7 +190,7 @@ export function unverifiedReprints(inventory: InventoryCard[], events: Tournamen
   return [...checks.values()];
 }
 
-export function compareDemand(snapshot: InventorySnapshot, inventory: InventoryCard[], events: TournamentDecks[],
+export function compareDemand(csv: DemandCsv, inventory: InventoryCard[], events: TournamentDecks[],
   catalog: CatalogCard[], standard: ReadonlySet<string>, asOf: number, minimumPlayers=32, timestamp=Date.now()): DemandAnalysis {
   const printings=new Map<string,CatalogCard>();
   for (const card of catalog) printings.set(printKey(card.set,card.number),card);
@@ -241,9 +258,9 @@ export function compareDemand(snapshot: InventorySnapshot, inventory: InventoryC
   const matching=rows.filter(row=>row.copies>0).sort((a,b)=>(b.score??-1)-(a.score??-1) ||
     (b.usage??0)-(a.usage??0) || b.copies-a.copies || a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
   matching.forEach((row,index)=>{row.rank=index+1;});
-  const {filename,version,updatedAt,headers}=snapshot.meta;
+  const {filename,version,updatedAt,headers}=csv;
   return {timestamp,asOf,tournaments:events.filter(event=>event.decks.length).map(({id,name,date,players})=>({id,name,date,players})),
-    skipped:events.filter(event=>!event.decks.length).length,counts,inventory:{filename:filename??"",version,updatedAt,headers},
+    skipped:events.filter(event=>!event.decks.length).length,counts,inventory:{filename,version,updatedAt,headers},
     matching:matching.length,rows,stats:[...stats],minimumPlayers};
 }
 
@@ -276,10 +293,7 @@ export function demandCsv(analysis: DemandAnalysis, rows: DemandRow[], limit: st
   const ranked=rows.filter(row=>row.rank!==null).sort((a,b)=>a.rank!-b.rank!);
   const selected=limit==="all" ? ranked : ranked.slice(0,Number(limit));
   const headers=original ? analysis.inventory.headers : demandColumns.map(column=>column.label);
-  const lines=original ? selected.flatMap(row=>row.originals.map(json=>{
-    const raw=JSON.parse(json) as Record<string,string>;
-    return headers.map(header=>csvCell(raw[header])).join(",");
-  })) : selected.map(row=>demandColumns.map(({key})=>{
+  const lines=original ? selected.map(row=>row.original.map(csvCell).join(",")) : selected.map(row=>demandColumns.map(({key})=>{
     const value=row[key];
     return csvCell((key==="usage" || key==="top" || key==="trend") && typeof value==="number"
       ? Number((value*100).toFixed(2)) : key==="average" && typeof value==="number" ? Number(value.toFixed(2)) : value);

@@ -43,7 +43,7 @@ import {
   type ImportRow,
 } from "../lib/domain";
 import { csvInfoField, type Mapping } from "../lib/csv";
-import ImportWorker from "../lib/import.worker?worker";
+import { runImportWorker } from "../lib/import-client";
 import InventoryCell from "./InventoryCell";
 import CardNameLink from "./CardNameLink";
 import WorkspaceNav from "./WorkspaceNav";
@@ -263,29 +263,6 @@ function NumericRangeFilter({
       ))}
     </fieldset>
   );
-}
-function runImportWorker(
-  text: string,
-  operation: string,
-  mapping?: Mapping,
-): Promise<any> {
-  return new Promise((resolve, reject) => {
-    const worker = new ImportWorker();
-    worker.onmessage = (event) => {
-      worker.terminate();
-      if (event.data.error) reject(new Error(event.data.error));
-      else resolve(event.data);
-    };
-    worker.onerror = () => {
-      worker.terminate();
-      reject(
-        new Error(
-          "The CSV parser could not start. Reload the page and try again.",
-        ),
-      );
-    };
-    worker.postMessage({ text, operation, mapping });
-  });
 }
 const quickViews = [
   ["all", "All inventory"], ["most", "Most sold"], ["least", "Least sold"],

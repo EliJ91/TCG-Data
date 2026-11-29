@@ -32,9 +32,9 @@ After pulling, From/To controls recalculate Units sold using saved bucket dates.
 
 ## Tournament Demand
 
-Open **Tournament Demand** from the workspace navigation and run an analysis to compare the current CSV with completed Pokémon TCG Standard decklists from the last 30 days. The default minimum is 32 participants. The app verifies exact printings and shared playable card IDs against Limitless's current Standard catalog. It uses the imported market price and leaves the source CSV untouched.
+Open **Tournament Demand** from the workspace navigation and use **Upload Tournament CSV** to select its own input file. The file needs card names, sets or set codes, and collector numbers. Running an analysis compares that CSV with completed Pokémon TCG Standard decklists from the last 30 days. The default minimum is 32 participants. The app verifies printings and shared playable card IDs against Limitless's current Standard catalog.
 
-The last successful analysis, tournament decklists and view settings are saved to this browser. Reopening the page checks inventory metadata without calling Limitless. A new upload leaves the previous analysis available with a notice. Limitless permits 50 tournament requests per five minutes in the current anonymous window, so a first analysis can pause and resume when the API reports its reset. Completed standings are reused on later runs. The ranked and original-format CSV downloads use the saved comparison.
+The tournament CSV, last successful analysis, decklists and view settings are saved to this browser. Reopening the page restores them locally. Replacing the tournament CSV leaves the previous analysis available with a notice until a new run succeeds. Limitless permits 50 tournament requests per five minutes in the current anonymous window, so a first analysis can pause and resume when the API reports its reset. Completed standings are reused on later runs. The ranked and original-format CSV downloads use the saved comparison.
 
 ## Hosting and privacy
 

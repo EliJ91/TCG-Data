@@ -33,16 +33,14 @@ const sets=demand.parseCatalogSets([
 ]);
 const printings=demand.parseCatalogCards([[ultra,4486,"trainer"],[reprint,4486,"trainer"],[ex,15249,"pokemon"],[otherEx,15357,"pokemon"],[energy,3,"energy"]]
   .map(([card,data_id,card_type])=>({...card,data_id,card_type,region:"int",language:"en"})));
-const csvCard=(key,name,set,number,price,quantity)=>({
-  key,quantity,info:JSON.stringify({name,set,number}),raw:JSON.stringify({Name:name,Set:set,"Card Number":number,"Market Price":price}),
-});
 const snapshot={
-  meta:{filename:"sortswift.csv",version:"inventory-one",updatedAt:10,headers:["Name","Set","Card Number","Market Price"]},
-  cards:[
-    csvCard("ultra","Ultra Ball - 150/172","Brilliant Stars","150/172","$2.50",4),
-    csvCard("ex","Exeggutor","Surging Sparks","003/191","$1.15",2),
-    csvCard("other","Exeggutor","Prismatic Evolutions","2/131","$0.50",3),
-  ],
+  ...demand.prepareDemandCsv([
+    "Name,Set,Card Number,Market Price,Quantity",
+    "Ultra Ball - 150/172,Brilliant Stars,150/172,$2.50,4",
+    "Exeggutor,Surging Sparks,003/191,$1.15,2",
+    "Exeggutor,Prismatic Evolutions,2/131,$0.50,3",
+  ].join("\n")),
+  filename:"sortswift.csv",version:"inventory-one",updatedAt:10,
 };
 const standings=(length,used)=>Array.from({length},(_,index)=>({
   placing:index+1,
@@ -61,6 +59,20 @@ test("strict deck validation excludes missing, malformed, incomplete and unplace
     {placing:4,decklist:{energy:[entry(60,{...energy,number:""})]}}]).length,1);
   assert.equal(demand.parseStandings([good,{...good,placing:null}])[1].placing,null);
   assert.throws(()=>demand.parseStandings({error:"bad"}),/invalid/);
+});
+
+test("a tournament CSV imports independently and preserves cards without Product IDs",()=>{
+  const csv=demand.prepareDemandCsv('Card Name,Set Code,Collector #,Quantity,Market Price,Note\nUltra Ball,MEG,131,"1,200",$2.25," a, b "\nUltra Ball,MEG,131,0,,"duplicate row"');
+  const cards=demand.demandInventory({...csv,filename:"tournament.csv",version:"new",updatedAt:now},sets);
+  assert.equal(cards.length,2);
+  assert.equal(cards[0].productId,"");
+  assert.equal(cards[0].print,"MEG~131");
+  assert.equal(cards[0].quantity,1200);
+  assert.equal(cards[0].price,2.25);
+  assert.equal(cards[0].original.at(-1)," a, b ");
+  assert.equal(cards[1].quantity,0);
+  assert.throws(()=>demand.prepareDemandCsv("Name,Quantity\nUltra Ball,4"),/needs columns/);
+  assert.throws(()=>demand.prepareDemandCsv("Name,Set,Card Number\nUltra Ball,MEG,"),/at least one card/);
 });
 
 test("same playable reprints count as one appearance; same-named Pokémon remain separate",()=>{
@@ -91,13 +103,13 @@ test("same playable reprints count as one appearance; same-named Pokémon remain
 
 test("sorting and filters are local; ranked and original exports retain their formats",async()=>{
   const result=analysis(), view=demand.defaultDemandView;
-  assert.deepEqual(demand.demandRows(result.rows,view).map(row=>row.key),["ultra","ex"]);
-  assert.deepEqual(demand.demandRows(result.rows,{...view,showUnused:true,sort:"price",direction:"asc"}).map(row=>row.key),["other","ex","ultra"]);
-  assert.deepEqual(demand.demandRows(result.rows,{...view,type:"trainer",minPrice:"2",minScore:"35",search:"brilliant"}).map(row=>row.key),["ultra"]);
+  assert.deepEqual(demand.demandRows(result.rows,view).map(row=>row.key),["0","1"]);
+  assert.deepEqual(demand.demandRows(result.rows,{...view,showUnused:true,sort:"price",direction:"asc"}).map(row=>row.key),["2","1","0"]);
+  assert.deepEqual(demand.demandRows(result.rows,{...view,type:"trainer",minPrice:"2",minScore:"35",search:"brilliant"}).map(row=>row.key),["0"]);
   const sorted=demand.demandRows(result.rows,{...view,sort:"price",direction:"asc"});
   const original=demand.parseCSV(await demand.demandCsv(result,sorted,"1",true).text());
-  assert.deepEqual(original.headers,snapshot.meta.headers);
-  assert.deepEqual(original.records,[["Ultra Ball - 150/172","Brilliant Stars","150/172","$2.50"]]);
+  assert.deepEqual(original.headers,snapshot.headers);
+  assert.deepEqual(original.records,[["Ultra Ball - 150/172","Brilliant Stars","150/172","$2.50","4"]]);
   const ranked=demand.parseCSV(await demand.demandCsv(result,sorted,"all",false).text());
   assert.equal(ranked.headers.at(-1),"Sell Priority Score");
   assert.equal(ranked.records[0][0],"1");

@@ -1,9 +1,8 @@
 import { apiFetch } from "./client-api";
-import type { InventorySnapshot } from "./local-inventory";
 import {
   CATALOG_BATCH_SIZE, DAY, STANDARD_PAGE_SIZE, TOURNAMENT_PAGE_SIZE, compareDemand, demandInventory, parseCatalogCards,
   parseCatalogSets, parseStandings, parseTournamentPage, printKey, unverifiedReprints, validPrintKey,
-  type CatalogCard, type Tournament, type TournamentDecks,
+  type CatalogCard, type DemandCsv, type Tournament, type TournamentDecks,
 } from "./tournament-demand";
 import { readTournamentDecks, saveTournamentDecks } from "./tournament-cache";
 
@@ -88,7 +87,7 @@ export async function listDemandTournaments(source: Source, asOf: number, progre
   return [...found.values()];
 }
 
-export async function runTournamentDemand(snapshot: InventorySnapshot, source: Source,
+export async function runTournamentDemand(csv: DemandCsv, source: Source,
   progress: (value: Progress)=>void, signal: AbortSignal, minimumPlayers: number, asOf=Date.now()) {
   const tournaments=await listDemandTournaments(source,asOf,progress,minimumPlayers);
   if (!tournaments.length) throw new Error("No Standard tournaments with at least "+minimumPlayers+" players were found in the last 30 days.");
@@ -106,7 +105,7 @@ export async function runTournamentDemand(snapshot: InventorySnapshot, source: S
   }
   if (events.every(event=>!event.decks.length)) throw new Error("No valid completed decklists were available for these tournaments.");
   progress({text:"Checking card printings and reprints…"});
-  const inventory=demandInventory(snapshot,parseCatalogSets(await source("sets")));
+  const inventory=demandInventory(csv,parseCatalogSets(await source("sets")));
   const prints=new Set(inventory.flatMap(card=>card.print ? [card.print] : []));
   for (const event of events) for (const deck of event.decks) for (const card of deck.cards)
     prints.add(printKey(card.set,card.number));
@@ -133,7 +132,7 @@ export async function runTournamentDemand(snapshot: InventorySnapshot, source: S
   for (const print of unverifiedReprints(inventory,events,catalog,standard)) {
     if (await source("legality",{print})===true) standard.add(print);
   }
-  progress({text:"Comparing tournament demand with your inventory…"});
+  progress({text:"Comparing tournament demand with your CSV…"});
   signal.throwIfAborted();
-  return compareDemand(snapshot,inventory,events,catalog,standard,asOf,minimumPlayers);
+  return compareDemand(csv,inventory,events,catalog,standard,asOf,minimumPlayers);
 }
