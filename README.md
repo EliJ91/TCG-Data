@@ -28,7 +28,7 @@ The table appends quantities sold, sales coverage and available history dates. I
 
 After pulling, From/To controls recalculate Units sold using saved bucket dates. Enable **Avg. Daily Sold** in Columns to divide that total by the number of calendar days, including both endpoints, rounded down. The column displays **Choose Date Range** until both dates are selected. Sorting, numeric filters, charts and analysis CSV exports use the selected dates without provider calls. Annual buckets are reported as whole weeks. New products show No Data until sales history is pulled. A reported zero is zero. Repeated pulls replace matching bucket dates and preserve older saved annual buckets. Older cached history is readable without a paid refresh.
 
-**Update CSV** replaces the active inventory with the uploaded list. Saved sales history stays tied to each Product ID, including products absent from the new list. Their history reappears when they are listed again. **Merge CSV** also keeps inventory rows absent from the upload.
+**Replace CSV** replaces the active inventory with the uploaded list. **Update CSV** adds new cards, updates matching cards, and keeps existing cards absent from the upload. Saved sales history stays tied to each Product ID, including products absent from the new list. Their history reappears when those products are added again.
 
 ## Tournament Demand
 

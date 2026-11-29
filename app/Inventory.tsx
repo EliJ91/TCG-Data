@@ -1024,7 +1024,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
                     onClick={() => openFile("replace")}
                   >
                     <Upload size={16} />
-                    Update CSV
+                    Replace CSV
                   </button>
                   <button
                     className="button"
@@ -1032,7 +1032,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
                     onClick={() => openFile("update")}
                   >
                     <Upload size={16} />
-                    Merge CSV
+                    Update CSV
                   </button>
                 </>
               )}
@@ -1693,9 +1693,9 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
           error={error}
           title={
             file.mode === "replace"
-              ? "Update inventory CSV"
+              ? "Replace inventory CSV"
               : file.mode === "update"
-                ? "Merge inventory CSV"
+                ? "Update inventory CSV"
                 : "Import inventory"
           }
           onClose={cancelUpload}
