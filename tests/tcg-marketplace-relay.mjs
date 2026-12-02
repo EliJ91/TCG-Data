@@ -66,6 +66,8 @@ test("forwards only a validated 50-product page to the fixed upstream URL",async
     assert.equal((await request({body})).status,400);
   }
   assert.equal((await request({query:"?url=https://other.example"})).status,400);
+  assert.equal((await request({body:{...page,sellerKey:"another-store"}})).status,403);
+  assert.equal(upstream.mock.callCount(),0);
   assert.equal((await request({method:"GET"})).status,405);
   const response=await request();
   assert.equal(response.status,200);

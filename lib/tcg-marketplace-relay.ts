@@ -1,4 +1,4 @@
-import { marketplaceMaxPages, marketplacePageSize, marketplaceProductLines } from "./tcg-marketplace-page";
+import { marketplaceAuthorizedSellerKey, marketplaceMaxPages, marketplacePageSize, marketplaceProductLines } from "./tcg-marketplace-page";
 
 const upstreamUrl="https://mp-search-api.tcgplayer.com/v1/search/request?q=&isList=true&mpfev=1953";
 const maxBodyBytes=512;
@@ -35,6 +35,7 @@ export async function relayMarketplacePage(request: Request, permitted: boolean)
   if (new URL(request.url).search) return json("Invalid storefront page request.",400);
   const page=await readPage(request);
   if (!page) return json("Invalid storefront page request.",400);
+  if (page.sellerKey!==marketplaceAuthorizedSellerKey) return json("Live refresh is authorized only for Jerni TCG.",403);
   const {sellerKey,productLine,from}=page;
   let upstream: Response;
   try {

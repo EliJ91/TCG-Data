@@ -19,6 +19,7 @@ import {
   type ManagementColumn, type ManagementFilters, type ManagementView,
 } from "../lib/tcg-management-view";
 import { refreshMarketplaceInventory } from "../lib/tcg-marketplace";
+import { marketplaceAuthorizedSellerKey } from "../lib/tcg-marketplace-page";
 import { restoreSortSwiftCsv, uploadSortSwiftCsv } from "../lib/sortswift-csv-client";
 import { maxSortSwiftCsvBytes } from "../lib/sortswift-csv";
 import CardImagePreview, { type CardImage } from "./CardImagePreview";
@@ -185,6 +186,10 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
 
   const refreshInventory=async ()=>{
     if (writing.current || !marketplaceRefreshAllowed) return;
+    if (configuredMarketplaceSellerKey(workspace.seller)!==marketplaceAuthorizedSellerKey) {
+      setError("Set your TCGplayer Seller Key to "+marketplaceAuthorizedSellerKey+" to refresh Jerni TCG inventory.");
+      return;
+    }
     const key=scope();
     if (!key) {setError("Sign in before refreshing inventory.");return;}
     const controller=new AbortController();
