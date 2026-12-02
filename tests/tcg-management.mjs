@@ -259,13 +259,92 @@ test("uses product prices for totals and compares exact SKUs or fully matching c
 test("blocks unpermitted live calls and rejects rate limits, wrong sellers and partial pages",async()=>{
   await assert.rejects(refresh([],{allowed:false}),/permission/);
   await assert.rejects(refresh([new Response(null,{status:429,headers:{"Retry-After":"120"}})]),problem=>
-    problem instanceof management.MarketplaceRateLimitError && problem.retryAt>Date.now()+110_000);
+    problem instanceof management.MarketplaceRequestError && problem.retryAt>Date.now()+110_000);
+  await assert.rejects(refresh([new Response(null,{status:403})]),problem=>
+    problem instanceof management.MarketplaceRequestError && /HTTP 403/.test(problem.message) && problem.retryAt>Date.now()+59_000);
+  const reset=new Date(Date.now()+120_000).toUTCString();
+  await assert.rejects(refresh([new Response(null,{status:503,headers:{"Retry-After":reset}})]),problem=>
+    problem instanceof management.MarketplaceRequestError && problem.retryAt===Date.parse(reset));
   await assert.rejects(refresh([page([storefrontProduct(1,{listings:[storefrontListing(1,{sellerKey:"other"})]})])]),/Seller Key/);
   await assert.rejects(refresh([page([storefrontProduct(1,{listings:[storefrontListing(1,{quantity:undefined})]})])]),/invalid ID or quantity/);
+  await assert.rejects(refresh([Response.json({errors:["partial results"],results:[{results:[],totalResults:0}]})]),/incomplete/);
   await assert.rejects(refresh([page([storefrontProduct(1)],3)]),/incomplete/);
   const first=Array.from({length:50},(_,index)=>storefrontProduct(index+1));
   await assert.rejects(refresh([page(first,51),page([first[0]],51)]),/repeated a product/);
   await assert.rejects(refresh([page(first,51),page([storefrontProduct(51),storefrontProduct(52)],52)]),/count changed/);
   await assert.rejects(refresh([page(first,5000)]),/request limit/);
   await assert.rejects(refresh([page([]),new Response(null,{status:503})]),/HTTP 503/);
+});
+
+test("spaces requests by at least one second and waits for each page to finish",async()=>{
+  const starts=[];
+  let finished=0;
+  await management.fetchMarketplaceInventory(testSeller,{
+    allowed:true,signal:new AbortController().signal,onProgress:()=>{finished++;},
+    fetchPage:async()=>{
+      assert.equal(starts.length,finished);
+      starts.push(performance.now());
+      return page([]);
+    },
+  });
+  assert.equal(starts.length,2);
+  assert(starts[1]-starts[0]>=1000);
+});
+
+test("refresh locks across tabs and persists cooldowns for success, denial and server rate limits",async t=>{
+  const cache=new Map();
+  let locked=false;
+  const navigatorProperty=Object.getOwnPropertyDescriptor(globalThis,"navigator");
+  const storageProperty=Object.getOwnPropertyDescriptor(globalThis,"localStorage");
+  Object.defineProperty(globalThis,"navigator",{configurable:true,value:{locks:{
+    async request(name,options,work) {
+      assert.equal(name,"tcg-management-marketplace-refresh");
+      assert.equal(options.ifAvailable,true);
+      if (locked) return work(null);
+      locked=true;
+      try { return await work({name}); } finally { locked=false; }
+    },
+  }}});
+  Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{
+    getItem:key=>cache.get(key)??null,
+    setItem:(key,value)=>cache.set(key,value),
+  }});
+  t.after(()=>{
+    if (navigatorProperty) Object.defineProperty(globalThis,"navigator",navigatorProperty);
+    else delete globalThis.navigator;
+    if (storageProperty) Object.defineProperty(globalThis,"localStorage",storageProperty);
+    else delete globalThis.localStorage;
+  });
+
+  const opts={allowed:true,signal:new AbortController().signal,onProgress:()=>{}};
+  const started=Promise.withResolvers(), pending=Promise.withResolvers();
+  let firstRequest=true;
+  const fetchMock=t.mock.method(globalThis,"fetch",async ()=>{
+    if (firstRequest) {
+      firstRequest=false;
+      started.resolve();
+      return pending.promise;
+    }
+    return page([]);
+  });
+  const first=management.refreshMarketplaceInventory(testSeller,opts);
+  await started.promise;
+  await assert.rejects(management.refreshMarketplaceInventory(testSeller,opts),/another tab/);
+  assert.equal(fetchMock.mock.callCount(),1);
+  pending.resolve(page([]));
+  await first;
+  await assert.rejects(management.refreshMarketplaceInventory(testSeller,opts),/paused for 60 more seconds/);
+  assert.equal(fetchMock.mock.callCount(),2);
+
+  cache.clear();
+  fetchMock.mock.mockImplementation(async ()=>new Response(null,{status:403}));
+  await assert.rejects(management.refreshMarketplaceInventory(testSeller,opts),/HTTP 403/);
+  await assert.rejects(management.refreshMarketplaceInventory(testSeller,opts),/paused for 60 more seconds/);
+  assert.equal(fetchMock.mock.callCount(),3);
+
+  cache.clear();
+  fetchMock.mock.mockImplementation(async ()=>new Response(null,{status:429,headers:{"Retry-After":"120"}}));
+  await assert.rejects(management.refreshMarketplaceInventory(testSeller,opts),/HTTP 429/);
+  await assert.rejects(management.refreshMarketplaceInventory(testSeller,opts),/paused for 120 more seconds/);
+  assert.equal(fetchMock.mock.callCount(),4);
 });

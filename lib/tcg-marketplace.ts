@@ -8,8 +8,17 @@ const productLines=["pokemon","pokemon-japan"] as const;
 const pageSize=50;
 const maxRequests=100;
 const maxListings=50_000;
+const pageDelayMs=1000;
+const refreshCooldownMs=60_000;
+const refreshCooldownKey="tcg-management-marketplace-retry";
+const marketplaceLock="tcg-management-marketplace-refresh";
 type ProductLine = typeof productLines[number];
 export type MarketplaceProgress = {productLine: ProductLine; completed: number; total: number};
+type RefreshOptions = {
+  allowed: boolean;
+  onProgress: (progress: MarketplaceProgress)=>void;
+  signal: AbortSignal;
+};
 
 function object(value: unknown) {
   return value && typeof value==="object" && !Array.isArray(value) ? value as Record<string,unknown> : null;
@@ -32,6 +41,7 @@ function readMarketplacePage(payload: unknown, sellerKey: string, productLine: P
   const total=count(group?.totalResults??root?.totalResults);
   const products=group?.results;
   if (root?.success===false || group?.success===false || total===null ||
+      (Array.isArray(root?.errors) && root.errors.length) || (Array.isArray(group?.errors) && group.errors.length) ||
       !Array.isArray(products) || products.length!==Math.min(pageSize,Math.max(total-from,0))) {
     throw Error("TCGplayer returned an incomplete or unrecognized inventory page.");
   }
@@ -75,25 +85,53 @@ function readMarketplacePage(payload: unknown, sellerKey: string, productLine: P
   return {total,productIds,cards};
 }
 
-export class MarketplaceRateLimitError extends Error {
+export class MarketplaceRequestError extends Error {
   readonly retryAt: number;
 
-  constructor(retryAfter: string | null) {
+  constructor(status: number, retryAfter: string | null) {
+    const now=Date.now();
     const seconds=retryAfter===null?null:count(retryAfter);
-    const resume=seconds===null?(retryAfter?Date.parse(retryAfter):NaN):Date.now()+seconds*1000;
-    const retryAt=Number.isFinite(resume)?Math.max(Date.now()+1000,resume):Date.now()+60_000;
-    super("TCGplayer rate-limited the refresh. Try again after "+new Date(retryAt).toLocaleTimeString()+".");
-    this.retryAt=retryAt;
+    const resume=seconds===null?(retryAfter?Date.parse(retryAfter):NaN):now+seconds*1000;
+    const reason=status===429?"TCGplayer rate-limited the refresh (HTTP 429)."
+      :status===403?"TCGplayer denied the inventory request (HTTP 403)."
+      :"TCGplayer inventory request failed (HTTP "+status+").";
+    super(reason);
+    this.retryAt=Math.max(now+refreshCooldownMs,Number.isFinite(resume)?Math.min(resume,8.64e15):0);
   }
 }
 
+export async function refreshMarketplaceInventory(seller: Seller, options: RefreshOptions) {
+  if (!options.allowed) throw Error("Live inventory refresh requires TCGplayer’s permission.");
+  if (!navigator.locks) throw Error("This browser cannot prevent simultaneous inventory refreshes.");
+  return navigator.locks.request(marketplaceLock,{ifAvailable:true},async lock=>{
+    if (!lock) throw Error("An inventory refresh is already running in another tab.");
+    const retryAt=Number(localStorage.getItem(refreshCooldownKey));
+    const seconds=Math.ceil((retryAt-Date.now())/1000);
+    if (seconds>0) throw Error("TCGplayer refresh is paused for "+seconds+" more seconds.");
+    let requested=false, upstreamRetryAt=0;
+    try {
+      return await fetchMarketplaceInventory(seller,{
+        ...options,
+        beforeRequest:()=>{
+          // Keep the cooldown if the browser closes during a request.
+          localStorage.setItem(refreshCooldownKey,String(Date.now()+refreshCooldownMs));
+          requested=true;
+        },
+      });
+    } catch (problem) {
+      if (problem instanceof MarketplaceRequestError) upstreamRetryAt=problem.retryAt;
+      throw problem;
+    } finally {
+      if (requested) localStorage.setItem(refreshCooldownKey,String(Math.max(Date.now()+refreshCooldownMs,upstreamRetryAt)));
+    }
+  });
+}
+
 // The caller persists the result only after both product lines finish successfully.
-export async function fetchMarketplaceInventory(seller: Seller, options: {
-  allowed: boolean;
-  onProgress: (progress: MarketplaceProgress)=>void;
-  signal: AbortSignal;
+export async function fetchMarketplaceInventory(seller: Seller, options: RefreshOptions & {
   fetchPage?: typeof fetch;
   waitBetweenPages?: () => Promise<void>;
+  beforeRequest?: () => void;
 }): Promise<ManagementInventory> {
   if (!options.allowed) throw Error("Live inventory refresh requires TCGplayer’s permission.");
   const sellerKey=marketplaceSellerKey(configuredMarketplaceSellerKey(seller));
@@ -103,7 +141,7 @@ export async function fetchMarketplaceInventory(seller: Seller, options: {
   const fetchedProducts=new Set<string>();
   const deadline=AbortSignal.any([options.signal,AbortSignal.timeout(120_000)]);
   const request=options.fetchPage??fetch;
-  const wait=options.waitBetweenPages??(()=>new Promise<void>(resolve=>setTimeout(resolve,500)));
+  const wait=options.waitBetweenPages??(()=>new Promise<void>(resolve=>setTimeout(resolve,pageDelayMs)));
   let requests=0;
   let duplicates=0;
   for (const productLine of productLines) {
@@ -113,6 +151,7 @@ export async function fetchMarketplaceInventory(seller: Seller, options: {
       if (requests>=maxRequests) throw Error("Inventory exceeds the request limit for one refresh.");
       if (requests>0) await wait();
       deadline.throwIfAborted();
+      options.beforeRequest?.();
       requests++;
       const response=await request(endpoint,{
         method:"POST",headers:{"Content-Type":"application/json"},credentials:"omit",redirect:"error",
@@ -126,7 +165,10 @@ export async function fetchMarketplaceInventory(seller: Seller, options: {
           sort:{field:"product-sorting-name",order:"asc"},
         }),
       });
-      if (response.status===429) throw new MarketplaceRateLimitError(response.headers.get("Retry-After"));
+      const retryAfter=response.headers.get("Retry-After");
+      if (response.status===403 || response.status===429 || (!response.ok && retryAfter!==null)) {
+        throw new MarketplaceRequestError(response.status,retryAfter);
+      }
       if (!response.ok) throw Error("TCGplayer inventory request failed (HTTP "+response.status+").");
       let payload: unknown;
       try { payload=await response.json(); }

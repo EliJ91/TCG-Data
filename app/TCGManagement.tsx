@@ -18,7 +18,7 @@ import {
   defaultManagementView, emptyManagementFilters, filterManagementRows, managementColumns, managementFacets, managementFilterValues,
   type ManagementColumn, type ManagementFilters, type ManagementView,
 } from "../lib/tcg-management-view";
-import { fetchMarketplaceInventory, MarketplaceRateLimitError } from "../lib/tcg-marketplace";
+import { refreshMarketplaceInventory } from "../lib/tcg-marketplace";
 import CardImagePreview, { type CardImage } from "./CardImagePreview";
 import CardNameLink from "./CardNameLink";
 import ColumnDialog from "./ColumnDialog";
@@ -37,7 +37,6 @@ const percent=new Intl.NumberFormat(undefined,{style:"percent",maximumFractionDi
 const number=new Intl.NumberFormat(undefined);
 const dateFormat=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"});
 const imageColumn={key:"csv:Image",label:"Image",kind:"text"} as const;
-const refreshCooldownKey="tcg-management-marketplace-retry";
 const toMoney=(cents: number | null)=>cents===null?"—":money.format(cents/100);
 const date=(time: number | null)=>time===null?"—":dateFormat.format(time);
 const message=(problem: unknown)=>problem instanceof Error?problem.message:String(problem);
@@ -113,7 +112,6 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   const [storageError,setStorageError]=useState("");
   const writing=useRef(false);
   const refreshController=useRef<AbortController|null>(null);
-  const refreshRetryAt=useRef(0);
   const viewWriter=useRef<Promise<unknown>>(Promise.resolve());
   const scope=useCallback(()=>legacyScope??inventoryCacheScope(),[legacyScope]);
 
@@ -175,14 +173,8 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
     setError("");
     setStatus("");
     setProgress({text:"Connecting to TCGplayer…",completed:0,total:1});
-    const refresh=async ()=>{
-      let retryAt=refreshRetryAt.current;
-      try {
-        const saved=Number(localStorage.getItem(refreshCooldownKey));
-        if (Number.isFinite(saved)) retryAt=Math.max(retryAt,saved);
-      } catch {}
-      if (Date.now()<retryAt) throw Error("TCGplayer refresh is paused until "+date(retryAt)+".");
-      const listed=await fetchMarketplaceInventory(workspace.seller,{
+    try {
+      const listed=await refreshMarketplaceInventory(workspace.seller,{
         allowed:marketplaceRefreshAllowed,signal:controller.signal,onProgress:({productLine,completed,total})=>{
           const label=productLine==="pokemon-japan"?"Pokémon Japan":"Pokémon";
           setProgress({text:label+" · "+formatCount(completed)+" of "+formatCount(total)+" products",
@@ -195,21 +187,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
       setWorkspace(current=>({...current,...saved}));
       setPage(1);
       setStatus("Refreshed "+formatCount(listed.cards.length)+" listings.");
-    };
-    try {
-      if (navigator.locks) {
-        await navigator.locks.request("tcg-management-refresh:"+key,{ifAvailable:true},async lock=>{
-          if (!lock) throw Error("An inventory refresh is already running in another tab.");
-          await refresh();
-        });
-      } else {
-        await refresh();
-      }
     } catch (problem) {
-      if (problem instanceof MarketplaceRateLimitError) {
-        refreshRetryAt.current=problem.retryAt;
-        try { localStorage.setItem(refreshCooldownKey,String(problem.retryAt)); } catch {}
-      }
       if (!controller.signal.aborted) setError(message(problem)+" Your previous inventory remains available.");
     } finally {
       refreshController.current=null;
