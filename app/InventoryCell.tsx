@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { formatValue, type Column } from "../lib/domain";
 
-function imageSource(value: unknown, column: Column) {
+export function imageSource(value: unknown, column: Column) {
   if (!column.key.startsWith("csv:") || typeof value !== "string") return null;
   try {
     const url = new URL(value.trim());
@@ -15,11 +15,10 @@ function imageSource(value: unknown, column: Column) {
   }
 }
 
-export default function InventoryCell({ value, column, cardName, onOpenImage }: {
+export default function InventoryCell({ value, column, cardName }: {
   value: unknown;
   column: Column;
   cardName: string;
-  onOpenImage: (src: string, name: string) => void;
 }) {
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const source = imageSource(value, column);
@@ -28,14 +27,8 @@ export default function InventoryCell({ value, column, cardName, onOpenImage }: 
     <button
       type="button"
       className="card-thumbnail"
-      title="View larger card image"
-      aria-label={"View image of " + cardName}
-      aria-haspopup="dialog"
-      onClick={(event) => {
-        event.stopPropagation();
-        onOpenImage(source, cardName);
-      }}
-      onKeyDown={(event) => event.stopPropagation()}
+      aria-label={"Image actions for " + cardName}
+      aria-haspopup="menu"
     >
       {failedSource === source ? (
         <span className="unavailable">Image unavailable</span>

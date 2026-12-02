@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { tcgPlayerCardUrl } from "../lib/tcgplayer-card-link";
 
 type Position = {x: number; y: number};
 
@@ -28,13 +29,13 @@ export default function CardNameLink({ productId, children }: { productId: unkno
     position.current = null;
     setTooltip(null);
   };
-  const id = String(productId ?? "");
-  if (!/^\d+$/.test(id)) return <>{children}</>;
+  const href=tcgPlayerCardUrl(productId);
+  if (!href) return <>{children}</>;
   return (
     <a
       ref={anchor}
       className="tcgplayer-name"
-      href={"https://www.tcgplayer.com/product/" + id + "?Language=all&page=1"}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
       aria-describedby={tooltip ? tooltipId : undefined}

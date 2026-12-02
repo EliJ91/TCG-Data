@@ -12,6 +12,8 @@ import {
 import {cachedTournamentCoverage,compareCachedTournamentDemand,demandSource,runTournamentDemand,type DemandProgress} from "../lib/tournament-run";
 import ColumnDialog from "./ColumnDialog";
 import { useCellContextMenu } from "./CellContextMenu";
+import { useSavedCardData } from "./CardSalesDialog";
+import { tcgPlayerCardUrl } from "../lib/tcgplayer-card-link";
 import WorkspaceNav from "./WorkspaceNav";
 
 type ActiveRun = {controller: AbortController; finished?: Promise<void>};
@@ -51,7 +53,8 @@ function RunProgress({progress,coverage,children}: {progress: DemandProgress;cov
 }
 
 export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()=>void;legacyScope?:string}) {
-  const {showCellMenu,cellMenu}=useCellContextMenu();
+  const {showCellMenu,showRowMenu,showHeaderMenu,cellMenu}=useCellContextMenu();
+  const {openCardData,cardDataDialog}=useSavedCardData();
   const [analysis,setAnalysis]=useState<DemandAnalysis|null>(null);
   const [csv,setCsv]=useState<DemandCsv|null>(null);
   const [uploading,setUploading]=useState(false);
@@ -343,19 +346,23 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
               <label className="check-label"><input type="checkbox" checked={view.showUnused} onChange={event=>changeView({showUnused:event.target.checked})}/> Show cards with no tournament usage</label>
             </>}
           </div>
-          <div className="table-scroll demand-table"><table onContextMenu={showCellMenu}>
+          <div className="table-scroll demand-table"><table onContextMenu={showHeaderMenu}>
             <thead><tr>{visibleColumns.map(({key,label})=>key==="listed"
               ? <th scope="col" key={key} className="demand-list-check">{label}</th>
               : <th scope="col" key={key} aria-sort={view.sort===key ? view.direction==="asc"?"ascending":"descending" : "none"}>
                 <button type="button" onClick={()=>changeView({sort:key,direction:view.sort===key
                   ? view.direction==="asc"?"desc":"asc" : ["rank","name","set","number"].includes(key)?"asc":"desc"})}>{label}</button>
               </th>)}</tr></thead>
-            <tbody>{visible.map(row=><tr key={row.key}>
+            <tbody>{visible.map(row=><tr key={row.key} onContextMenu={event=>showRowMenu(event,()=>openCardData(row))}>
               {visibleColumns.map(({key})=>key==="listed"
-                ? <td key={key} className="demand-list-check"><input type="checkbox" checked={showListed} disabled={busy || uploading || savingListing}
+                ? <td key={key} className="demand-list-check"
+                    onClick={event=>{if (!(event.target instanceof HTMLInputElement)) showCellMenu(event);}}><input type="checkbox" checked={showListed} disabled={busy || uploading || savingListing}
                   aria-label={showListed ? "Mark "+row.name+" as unlisted" : "Mark "+row.name+" as listed"}
                   onChange={event=>void changeListed(row,event.target.checked)}/></td>
-                : <td key={key}>{key==="score" && !row.unscored ? <Score score={row.score} copies={row.copies}/> : valueOf(row,key)}</td>)}
+                : <td key={key} onClick={event=>showCellMenu(event,{
+                  tcgPlayer:key==="name"?tcgPlayerCardUrl(row.productId,row.name):undefined,
+                })}>{key==="name"?<button type="button" className="cell-card-name" aria-haspopup="menu">{valueOf(row,key)}</button>:
+                  key==="score" && !row.unscored ? <Score score={row.score} copies={row.copies}/> : valueOf(row,key)}</td>)}
             </tr>)}</tbody>
           </table>{!visible.length && <p className="demand-empty muted">
             {showListed && !cards.listed.length ? "No listed cards." : !showListed && !hasUnlisted
@@ -392,6 +399,7 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
       </p>}
     </main>
     {cellMenu}
+    {cardDataDialog}
     {showColumns && <ColumnDialog columns={demandColumnChoices} visibleColumns={view.visibleColumns}
       canHideColumn={key=>key==="listed" || visibleColumns.some(column=>column.key!=="listed" && column.key!==key)}
       onChange={changeColumns}

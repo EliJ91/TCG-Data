@@ -6,6 +6,55 @@ type Json=Record<string,any>;
 type RefreshMode = "missing" | "all";
 type RefreshInput=QueryInput & {mode?:RefreshMode;onlyStale?:boolean;prioritizeUnanalyzed?:boolean;approvedCost?:number;planId?:string};
 async function cache(owner:string,path:string) { return database().prepare("SELECT data,fetched_at FROM api_cache WHERE id=? AND owner=?").bind(owner+"|api-sh:"+path,owner).first<{data:string;fetched_at:number}>(); }
+type SavedSalesRow={data:string;detail:string;fetched_at:number};
+export function savedSalesDetails(saved: SavedSalesRow|null) {
+  if (!saved) return {market:null,detail:null,fetchedAt:null};
+  const market=JSON.parse(saved.data),detail=JSON.parse(saved.detail);
+  return {
+    market:Object.fromEntries(["scope","analyzed","available","granularity","historyRange","unitsSold","historyFrom","historyTo","lowerBound"]
+      .map(field=>[field,market[field]??null])),
+    detail:detail?{product:{productId:detail.product?.productId},
+      history:(detail.history??[]).map((point:Json)=>({date:point.date,units:point.units})),granularity:detail.granularity,range:detail.range,
+      notes:["Dates select reported "+(detail.granularity==="daily"?"daily":"weekly")+" quantity totals."]}:null,
+    fetchedAt:saved.fetched_at,
+  };
+}
+
+export async function savedSalesForCard(owner: string, product: string, sku: string) {
+  const id=(value: string)=>/^\d{1,18}$/.test(value)?value.replace(/^0+/,""):"";
+  let productId=id(product);
+  const skuId=id(sku);
+  const db=database();
+  if (skuId) {
+    const exact=await db.prepare("SELECT data,detail,fetched_at,product_id FROM market WHERE owner=? AND card_key=?")
+      .bind(owner,"sku:"+skuId).first<SavedSalesRow&{product_id:string|null}>();
+    if (exact && (!productId || exact.product_id===productId) && JSON.parse(exact.data).available) return savedSalesDetails(exact);
+    if (!productId) {
+      if (exact?.product_id) productId=id(exact.product_id);
+      if (!productId) {
+        const mapping=await db.prepare("SELECT data FROM api_cache WHERE id=? AND owner=?")
+          .bind(owner+"|sku-map:"+skuId,owner).first<{data:string}>();
+        if (mapping) productId=id(String(JSON.parse(mapping.data).productId??""));
+      }
+    }
+  }
+  if (!productId) return savedSalesDetails(null);
+  const aggregate=await db.prepare("SELECT data,detail,fetched_at FROM market WHERE owner=? AND product_id=? "+
+    "AND json_extract(data,'$.scope')='Product · all SKUs' ORDER BY fetched_at DESC LIMIT 1")
+    .bind(owner,productId).first<SavedSalesRow>();
+  for (const path of [salesHistoryPath(productId),"/tcgplayer/v1/price-history?id="+productId+"&range=annual"]) {
+    const saved=await cache(owner,path);
+    const history=saved?JSON.parse(saved.data).body:null;
+    if (!saved || String(history?.product_id)!==productId || !Array.isArray(history?.series)) continue;
+    const exact=skuId?normalizeMarket({skuId},history):null;
+    if (exact?.metrics.available) return {market:exact.metrics,detail:exact.detail,fetchedAt:saved.fetched_at};
+    if (!aggregate || saved.fetched_at>aggregate.fetched_at) {
+      const all=normalizeMarket({},history);
+      if (all.metrics.available) return {market:all.metrics,detail:all.detail,fetchedAt:saved.fetched_at};
+    }
+  }
+  return savedSalesDetails(aggregate);
+}
 async function saveCache(owner:string,path:string,body:Json) { await database().prepare("INSERT INTO api_cache (id,owner,fetched_at,data) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET fetched_at=excluded.fetched_at,data=excluded.data").bind(owner+"|api-sh:"+path,owner,Date.now(),JSON.stringify(body)).run(); }
 async function activeRun(owner:string,id:string) { const row=await database().prepare("SELECT * FROM refresh_runs WHERE owner=? AND id=?").bind(owner,id).first<Json>(); if(!row||row.status!=="running") throw new AppError("Refresh cancelled or already finished.",409); return row; }
 // Sales history is the only paid endpoint this app may request.

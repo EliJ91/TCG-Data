@@ -29,6 +29,8 @@ type InventoryCard = {
   productId: string; print: string|null; type: CardType|null; original: string[];
 };
 export type DemandRow = Omit<InventoryCard,"print"|"productId"> & {
+  productId?: string;
+  skuId?: string;
   rank: number|null; usage: number|null; average: number|null; copies: number;
   top: number|null; trend: number|null; score: number|null; unscored?: true;
 };
@@ -201,14 +203,23 @@ function demandCard(fields: ParsedDemandCsv["fields"], row: string[], index: num
 export function demandWorkspaceRows(csv: DemandCsv, analyzed: DemandRow[]) {
   const byKey=new Map(analyzed.map(row=>[row.key,row]));
   const marked=new Set(csv.listedRows);
+  const labels=csv.headers.map(normalizeLabel);
+  const explicitProduct=["tcgplayerproductid","productid","tcgplayerurl","producturl"]
+    .map(label=>labels.indexOf(label)).find(index=>index>=0)??-1;
+  const explicitSku=labels.findIndex(label=>["skuid","tcgplayerskuid","tcgplayersku","marketplaceskuid","productconditionid"].includes(label));
   const listed: DemandRow[]=[], unlisted: DemandRow[]=[];
   csv.records.forEach((record,index)=>{
     const saved=byKey.get(String(index));
+    const reference=record[csv.fields.productId]??"";
+    const productId=saved?.productId||productIdFrom(record[explicitProduct]??"")||
+      (/^https?:/i.test(reference.trim())?productIdFrom(reference):"");
+    const sku=record[explicitSku]?.trim()??"";
+    const stockId=/^\d+$/.test(sku)?{skuId:sku}:{};
     let row: DemandRow;
-    if (saved) row={...saved,original:record};
+    if (saved) row={...saved,original:record,productId,...stockId};
     else {
-      const {productId,setCode,...card}=demandCard(csv.fields,record,index);
-      row={...card,rank:null,usage:null,average:null,copies:0,top:null,trend:null,score:null,unscored:true};
+      const {setCode,...card}=demandCard(csv.fields,record,index);
+      row={...card,productId,...stockId,rank:null,usage:null,average:null,copies:0,top:null,trend:null,score:null,unscored:true};
     }
     (marked.has(index) ? listed : unlisted).push(row);
   });
@@ -321,7 +332,7 @@ export function compareDemand(csv: DemandCsv, inventory: InventoryCard[], events
       const weight=.85+(trend===null?0:.10)+(top===null?0:.05);
       score=Math.round(100*(.60*volume+.25*usage+.10*Math.max(0,trend??0)+.05*(top??0))/weight);
     }
-    return {...card,type:definition?.type ?? direct?.type ?? card.type,rank:null,usage,average:stat ? stat.copies/stat.decks : null,
+    return {...card,productId:definition?.productId??"",type:definition?.type ?? direct?.type ?? card.type,rank:null,usage,average:stat ? stat.copies/stat.decks : null,
       copies:stat?.copies??0,top,trend,score};
   });
   const matching=rows.filter(row=>row.copies>0).sort((a,b)=>(b.score??-1)-(a.score??-1) ||

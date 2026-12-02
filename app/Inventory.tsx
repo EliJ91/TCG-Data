@@ -1,5 +1,5 @@
 "use client";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, appHome, inventoryCacheScope } from "../lib/client-api";
 import {
   Layers3,
@@ -45,18 +45,18 @@ import {
 } from "../lib/domain";
 import { csvInfoField, type Mapping } from "../lib/csv";
 import { runImportWorker } from "../lib/import-client";
-import InventoryCell from "./InventoryCell";
+import InventoryCell, { imageSource } from "./InventoryCell";
 import { useCellContextMenu } from "./CellContextMenu";
 import ColumnDialog from "./ColumnDialog";
 import Modal from "./Modal";
 import InventoryTagEditor from "./InventoryTagEditor";
 import CardImagePreview, { type CardImage } from "./CardImagePreview";
-import CardNameLink from "./CardNameLink";
+import { CardSalesDialog } from "./CardSalesDialog";
+import { tcgPlayerCardUrl } from "../lib/tcgplayer-card-link";
 import WorkspaceNav from "./WorkspaceNav";
 import { readInventoryCache, synchronizeInventory } from "../lib/inventory-cache";
 import { describeInventory, indexInventory, inventoryFacets, localExport, queryLocalInventory, type InventorySnapshot } from "../lib/local-inventory";
 
-const HistoryChart = lazy(() => import("./HistoryChart"));
 const isTagEditColumn = (column: string) => /^tags?$/i.test(column.trim());
 const salesColumnKeys = new Set(marketColumns.map(column => column.key));
 type RecordValue = Record<string, any>;
@@ -260,7 +260,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
     [clearCells, setClearCells] = useState(false),
     [rowMutationBusy, setRowMutationBusy] = useState(false);
   const [editingCell, setEditingCell] = useState<EditableCell|null>(null);
-  const {showCellMenu,cellMenu}=useCellContextMenu();
+  const {showCellMenu,showRowMenu,showHeaderMenu,cellMenu}=useCellContextMenu();
   const [settings, setSettings] = useState<Preferences>(defaults),
     [saving, setSaving] = useState(false);
   const [snapshot, setSnapshot] = useState<InventorySnapshot|null>(null);
@@ -1354,7 +1354,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
           {hasInventory ? (
             <>
               <div className="table-scroll">
-                <table onContextMenu={showCellMenu}>
+                <table onContextMenu={showHeaderMenu}>
                   <thead>
                     <tr>
                       <th className="checkbox-cell">
@@ -1419,14 +1419,14 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
                         key={row.key}
                         className={selected.has(row.key) ? "selected-row" : undefined}
                         tabIndex={0}
-                        onClick={() => void openCard(row)}
+                        onContextMenu={event=>showRowMenu(event,()=>void openCard(row))}
                         onKeyDown={(event) => {
-                          if (event.key === "Enter") void openCard(row);
+                          if (event.target===event.currentTarget && event.key === "Enter") void openCard(row);
                         }}
                       >
                         <td
                           className="checkbox-cell"
-                          onClick={(event) => event.stopPropagation()}
+                          onClick={event=>{if (!(event.target instanceof HTMLInputElement)) showCellMenu(event);}}
                         >
                           <input
                             type="checkbox"
@@ -1446,22 +1446,29 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
                             className={column.kind === "text" ? "" : "numeric"}
                             data-copy-value={column.key.startsWith("csv:") ? String(row[column.key] ?? "") :
                               column.key==="name" ? row.name : undefined}
-                            onContextMenu={column.key.startsWith("csv:") && !rowMutationsDisabled && meta?.version ? event => {
-                              showCellMenu(event,()=>openCellEditor({
-                                key:row.key,column:column.key.slice(4),value:String(row[column.key] ?? ""),version:meta.version,
-                              }));
-                            } : undefined}
+                            onClick={event=>{
+                              const version=meta?.version;
+                              const src=imageSource(row[column.key],column);
+                              const isName=column.key==="name" || column.key===csvNameKey;
+                              showCellMenu(event,{
+                                edit:column.key.startsWith("csv:") && !rowMutationsDisabled && version?()=>openCellEditor({
+                                  key:row.key,column:column.key.slice(4),value:String(row[column.key]??""),version,
+                                }):undefined,
+                                viewImage:src?()=>setImagePreview({src,name:row.name||"Card "+row.productId}):undefined,
+                                tcgPlayer:isName?tcgPlayerCardUrl(row.productId,String(row.name||row[column.key]||"")):undefined,
+                              });
+                            }}
                           >
                             {column.key === "name" ? (
                               <div className="card-name">
-                                <strong><CardNameLink productId={row.productId}>{row.name}</CardNameLink></strong>
+                                <strong><button type="button" className="cell-card-name" aria-haspopup="menu">{row.name}</button></strong>
                                 <span>
                                   {row.number ? row.number + " · " : ""}
                                   {row.language || "Language not specified"}
                                 </span>
                               </div>
                             ) : column.key === csvNameKey && typeof row[column.key] === "string" && row[column.key].trim() ? (
-                              <CardNameLink productId={row.productId}>{row[column.key]}</CardNameLink>
+                              <button type="button" className="cell-card-name" aria-haspopup="menu">{row[column.key]}</button>
                             ) : (
                               <span
                                 className={
@@ -1478,7 +1485,6 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
                                     value={row[column.key]}
                                     column={column}
                                     cardName={row.name || "Card " + row.productId}
-                                    onOpenImage={(src, name) => setImagePreview({src, name})}
                                   />
                                 )}
                               </span>
@@ -2084,108 +2090,24 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
         </Modal>
       )}
       {card && (
-        <Modal
+        <CardSalesDialog
+          card={{...card.card,productId:card.card?.productId||selectedCardRow?.productId}}
+          sales={card}
+          originals={card.originals}
+          loading={cardLoading}
           error={error}
-          title={<CardNameLink productId={card.card?.productId || card.detail?.product?.productId || selectedCardRow?.productId}>
-            {card.card?.name ?? "Card details"}
-          </CardNameLink>}
-          onClose={() => setCard(null)}
-          wide
+          onClose={()=>setCard(null)}
+          values={selectedCardRow}
+          dateFrom={filters.dateFrom}
+          dateTo={filters.dateTo}
+          averagePrompt={settings.visibleColumns.includes("avgDailySold")?averagePrompt:undefined}
         >
-          <div className="modal-body card-detail">
-            {cardLoading ? (
-              <div className="detail-loading">
-                <LoaderCircle size={22} className="spin" />
-                Loading card details…
-              </div>
-            ) : (
-              <>
-                <div className="detail-header">
-                  {card.detail?.product?.imageUrl && (
-                    <img
-                      src={card.detail.product.imageUrl}
-                      alt={card.card.name}
-                      referrerPolicy="no-referrer"
-                    />
-                  )}
-                  <div>
-                    <p>
-                      {card.card.set}
-                      {card.card.number ? " · " + card.card.number : ""}
-                    </p>
-                    <p className="muted">
-                      {card.card.condition || "Condition not provided"} ·{" "}
-                      {card.card.printing || "Printing not provided"} ·{" "}
-                      {card.card.language || "Language not provided"}
-                    </p>
-                    <p className="small muted">
-                      TCGplayer SKU {card.card.skuId || "N/A"} · Product{" "}
-                      {card.detail?.product?.productId ||
-                        card.card.productId ||
-                        "N/A"}{" "}
-                    </p>
-                    <p className="small muted">
-                      Sales history updated {dateLabel(card.fetchedAt)}
-                    </p>
-                  </div>
-                </div>
-                {!card.card.productId && card.card.skuId && <details>
-                  <summary>Add or correct Product ID</summary>
-                  <p className="small muted">Use the number after /product/ in this card's TCGplayer URL. This saves a mapping without spending credits or changing your original CSV. The history response must contain the matching SKU.</p>
-                  <div className="actions"><input aria-label="TCGplayer Product ID" inputMode="numeric" placeholder="Product ID" value={productDraft} onChange={e=>setProductDraft(e.target.value)}/><button className="button" disabled={!/^\d+$/.test(productDraft)||activeRefresh} onClick={()=>void api("market/product",{key:card.card.key,productId:productDraft}).then(()=>{setProductDraft("");setCard(null);return loadMetadata();}).then(()=>setNotice("Product ID saved. Refresh market data to verify the SKU.")).catch(showError)}>Save Product ID</button></div>
-                </details>}
-                {card.detail && <>
-                  <h3>Units sold</h3>
-                  <Suspense fallback={<p className="muted">Loading chart…</p>}><HistoryChart history={(card.detail.history ?? []).filter((point: RecordValue) => (!filters.dateFrom || point.date >= Date.parse(filters.dateFrom)) && (!filters.dateTo || point.date < Date.parse(filters.dateTo) + 86400000))}/></Suspense>
-                  <p className="small muted">Weekly totals are selected by their reported date. Exact daily counts are not available.</p>
-                </>}
-                <div className="detail-metrics">
-                  {marketColumns.filter(column => column.key !== "avgDailySold" || settings.visibleColumns.includes(column.key))
-                    .map((column) => (
-                      <div key={column.key}>
-                        <span title={column.note}>{column.label}</span>
-                        <strong>
-                          {(column.key === "unitsSold" || column.key === "avgDailySold") && card.market?.lowerBound &&
-                          (selectedCardRow ? selectedCardRow[column.key] : card.market?.[column.key]) != null
-                            ? "≥"
-                            : ""}
-                          {column.key === "avgDailySold" && averagePrompt ? averagePrompt :
-                            !card.market?.analyzed && !card.market?.available ? "No Data" : formatValue(
-                            selectedCardRow ? selectedCardRow[column.key] : card.market?.[column.key],
-                            column.kind,
-                          )}
-                        </strong>
-                      </div>
-                    ))}
-                </div>
-                {card.detail?.notes?.map((note: string, index: number) => (
-                  <p className="source-note" key={index}>
-                    {note}
-                  </p>
-                ))}
-                <details>
-                  <summary>Original CSV values</summary>
-                  <p className="small muted">
-                    Showing up to 20 original rows for this card. Exports
-                    preserve every row.
-                  </p>
-                  {card.originals?.map(
-                    (original: RecordValue, index: number) => (
-                      <dl key={index} className="original-values">
-                        {Object.entries(original).map(([key, value]) => (
-                          <div key={key}>
-                            <dt>{key}</dt>
-                            <dd>{String(value)}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                    ),
-                  )}
-                </details>
-              </>
-            )}
-          </div>
-        </Modal>
+          {!card.card.productId && card.card.skuId && <details>
+            <summary>Add or correct Product ID</summary>
+            <p className="small muted">Use the number after /product/ in this card's TCGplayer URL. This saves a mapping without spending credits or changing your original CSV. The history response must contain the matching SKU.</p>
+            <div className="actions"><input aria-label="TCGplayer Product ID" inputMode="numeric" placeholder="Product ID" value={productDraft} onChange={e=>setProductDraft(e.target.value)}/><button className="button" disabled={!/^\d+$/.test(productDraft)||activeRefresh} onClick={()=>void api("market/product",{key:card.card.key,productId:productDraft}).then(()=>{setProductDraft("");setCard(null);return loadMetadata();}).then(()=>setNotice("Product ID saved. Refresh market data to verify the SKU.")).catch(showError)}>Save Product ID</button></div>
+          </details>}
+        </CardSalesDialog>
       )}
     </div>
   );

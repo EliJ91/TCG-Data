@@ -566,6 +566,15 @@ tbody tr:last-child td {
   color: inherit;
   cursor: pointer;
 }
+.cell-card-name {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
 .tcgplayer-tooltip {
   position: fixed;
   z-index: 20;
@@ -1073,14 +1082,14 @@ tbody tr:last-child td {
 .cell-context-menu {
   position: fixed;
   z-index: 30;
-  width: 108px;
+  width: 126px;
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--surface);
   box-shadow: var(--shadow);
 }
-.cell-context-menu button {
+.cell-context-menu :is(button,a) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1092,9 +1101,10 @@ tbody tr:last-child td {
   background: transparent;
   color: var(--ink);
   font-size: 13px;
+  text-decoration: none;
 }
-.cell-context-menu button:hover,
-.cell-context-menu button:focus-visible {
+.cell-context-menu :is(button,a):hover,
+.cell-context-menu :is(button,a):focus-visible {
   background: var(--green-soft);
 }
 .cell-copy-error {
