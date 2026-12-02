@@ -1419,7 +1419,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
                         key={row.key}
                         className={selected.has(row.key) ? "selected-row" : undefined}
                         tabIndex={0}
-                        onContextMenu={event=>showRowMenu(event,()=>void openCard(row))}
+                        onContextMenu={event=>showRowMenu(event,()=>void openCard(row),tcgPlayerCardUrl(row.productId,row.name))}
                         onKeyDown={(event) => {
                           if (event.target===event.currentTarget && event.key === "Enter") void openCard(row);
                         }}
@@ -1449,13 +1449,11 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
                             onClick={event=>{
                               const version=meta?.version;
                               const src=imageSource(row[column.key],column);
-                              const isName=column.key==="name" || column.key===csvNameKey;
                               showCellMenu(event,{
                                 edit:column.key.startsWith("csv:") && !rowMutationsDisabled && version?()=>openCellEditor({
                                   key:row.key,column:column.key.slice(4),value:String(row[column.key]??""),version,
                                 }):undefined,
                                 viewImage:src?()=>setImagePreview({src,name:row.name||"Card "+row.productId}):undefined,
-                                tcgPlayer:isName?tcgPlayerCardUrl(row.productId,String(row.name||row[column.key]||"")):undefined,
                               });
                             }}
                           >

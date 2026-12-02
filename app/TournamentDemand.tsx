@@ -353,15 +353,14 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
                 <button type="button" onClick={()=>changeView({sort:key,direction:view.sort===key
                   ? view.direction==="asc"?"desc":"asc" : ["rank","name","set","number"].includes(key)?"asc":"desc"})}>{label}</button>
               </th>)}</tr></thead>
-            <tbody>{visible.map(row=><tr key={row.key} onContextMenu={event=>showRowMenu(event,()=>openCardData(row))}>
+            <tbody>{visible.map(row=><tr key={row.key}
+              onContextMenu={event=>showRowMenu(event,()=>openCardData(row),tcgPlayerCardUrl(row.productId,row.name))}>
               {visibleColumns.map(({key})=>key==="listed"
                 ? <td key={key} className="demand-list-check"
                     onClick={event=>{if (!(event.target instanceof HTMLInputElement)) showCellMenu(event);}}><input type="checkbox" checked={showListed} disabled={busy || uploading || savingListing}
                   aria-label={showListed ? "Mark "+row.name+" as unlisted" : "Mark "+row.name+" as listed"}
                   onChange={event=>void changeListed(row,event.target.checked)}/></td>
-                : <td key={key} onClick={event=>showCellMenu(event,{
-                  tcgPlayer:key==="name"?tcgPlayerCardUrl(row.productId,row.name):undefined,
-                })}>{key==="name"?<button type="button" className="cell-card-name" aria-haspopup="menu">{valueOf(row,key)}</button>:
+                : <td key={key} onClick={showCellMenu}>{key==="name"?<button type="button" className="cell-card-name" aria-haspopup="menu">{valueOf(row,key)}</button>:
                   key==="score" && !row.unscored ? <Score score={row.score} copies={row.copies}/> : valueOf(row,key)}</td>)}
             </tr>)}</tbody>
           </table>{!visible.length && <p className="demand-empty muted">

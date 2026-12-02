@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { Copy, ExternalLink, Eye, Image as ImageIcon, Pencil } from "lucide-react";
 
-type CellOptions = {edit?: () => void; viewImage?: () => void; tcgPlayer?: string};
-type CellActions = CellOptions & {value?: string; viewData?: () => void; x: number; y: number; anchor: HTMLElement; bounds: DOMRect};
+type CellOptions = {edit?: () => void; viewImage?: () => void};
+type CellActions = CellOptions & {value?: string; viewData?: () => void; tcgPlayer?: string; x: number; y: number; anchor: HTMLElement; bounds: DOMRect};
 
 function CellContextMenu({actions,onClose}: {actions: CellActions;onClose: ()=>void}) {
   const menu=useRef<HTMLDivElement>(null);
@@ -63,11 +63,11 @@ function CellContextMenu({actions,onClose}: {actions: CellActions;onClose: ()=>v
       }
     }}>
     {actions.viewData && <button type="button" role="menuitem" onClick={()=>{onClose();actions.viewData?.();}}><Eye size={15}/> View Data</button>}
+    {actions.tcgPlayer && <a role="menuitem" href={actions.tcgPlayer} target="_blank" rel="noopener noreferrer"
+      onClick={onClose}><ExternalLink size={15}/> Open TCG Player</a>}
     {actions.edit && <button type="button" role="menuitem" onClick={()=>{onClose();actions.edit?.();}}><Pencil size={15}/> Edit</button>}
     {actions.value!==undefined && <button type="button" role="menuitem" onClick={()=>void copy()}><Copy size={15}/> Copy</button>}
     {actions.viewImage && <button type="button" role="menuitem" onClick={()=>{onClose();actions.viewImage?.();}}><ImageIcon size={15}/> View Image</button>}
-    {actions.tcgPlayer && <a role="menuitem" href={actions.tcgPlayer} target="_blank" rel="noopener noreferrer"
-      onClick={onClose}><ExternalLink size={15}/> TCG Player</a>}
     {failed===actions && <p className="cell-copy-error" role="status">Copy failed</p>}
   </div>;
 }
@@ -86,12 +86,12 @@ export function useCellContextMenu() {
     const bounds=cell.getBoundingClientRect();
     setActions({...options,value,anchor:cell,bounds,x:event.clientX||bounds.left,y:event.clientY||bounds.bottom});
   };
-  const showRowMenu=(event: MouseEvent<HTMLTableRowElement>,viewData: ()=>void)=>{
+  const showRowMenu=(event: MouseEvent<HTMLTableRowElement>,viewData: ()=>void,tcgPlayer?: string)=>{
     event.preventDefault();
     event.stopPropagation();
     const anchor=event.currentTarget;
     const bounds=anchor.getBoundingClientRect();
-    setActions({viewData,anchor,bounds,x:event.clientX||bounds.left,y:event.clientY||bounds.bottom});
+    setActions({viewData,tcgPlayer,anchor,bounds,x:event.clientX||bounds.left,y:event.clientY||bounds.bottom});
   };
   const showHeaderMenu=(event: MouseEvent<HTMLTableElement>)=>{
     if (event.target instanceof Element && event.target.closest("th")) showCellMenu(event);

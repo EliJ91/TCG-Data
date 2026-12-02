@@ -409,11 +409,11 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
               aria-sort={view.sort===key?(view.descending?"descending":"ascending"):"none"}>
               {key==="image"?label:<button type="button" onClick={()=>changeView({sort:key,descending:view.sort===key?!view.descending:false})}>{label}</button>}
             </th>)}</tr></thead>
-            <tbody>{visible.map(row=><tr key={row.key} onContextMenu={event=>showRowMenu(event,()=>openCardData(row))}>
+            <tbody>{visible.map(row=><tr key={row.key}
+              onContextMenu={event=>showRowMenu(event,()=>openCardData(row),tcgPlayerCardUrl(row.productId,row.name))}>
               {columns.map(({key})=><td key={key} className={priceColumns.has(key)?"management-money":undefined}
               data-copy-value={key==="image"?row.image||undefined:undefined}
               onClick={event=>showCellMenu(event,{
-                tcgPlayer:key==="name"?tcgPlayerCardUrl(row.productId,row.name):undefined,
                 viewImage:key==="image" && row.image?()=>setImage({src:row.image,name:row.name||"Card"}):undefined,
               })}>
               <ManagementCell row={row} column={key}/>
