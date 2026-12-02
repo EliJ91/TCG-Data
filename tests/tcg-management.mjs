@@ -5,7 +5,7 @@ import { build } from "esbuild";
 
 const repo=fileURLToPath(new URL("../",import.meta.url));
 const bundle=await build({
-  stdin:{contents:'export * from "./lib/tcg-management"; export * from "./lib/tcg-management-view";',resolveDir:repo,loader:"ts"},
+  stdin:{contents:'export * from "./lib/tcg-management"; export * from "./lib/tcg-management-view"; export * from "./lib/tcg-marketplace";',resolveDir:repo,loader:"ts"},
   bundle:true,format:"esm",platform:"node",write:false,
 });
 const management=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
@@ -122,8 +122,8 @@ test("reads TCGCSV combined exports and prices JSON and keeps unavailable prices
   assert.equal(bySku(rows,"124").marketPrice,0);
   assert.equal(bySku(rows,"124").pricePercent,null);
   assert.deepEqual(management.managementTotals(rows),{
-    listings:4,tcgQuantity:8,sortQuantity:0,listedValue:1310,marketValue:1200,difference:-120,
-    above:2,below:4,discrepancies:0,missingTcg:0,missingSort:0,unverified:4,
+    products:4,listings:4,tcgQuantity:8,sortQuantity:0,listedValue:1310,marketValue:1200,difference:-120,
+    above:1,below:1,discrepancies:0,missingTcg:0,missingSort:0,unverified:4,
   });
   const view=management.defaultManagementView;
   const filtered=patch=>management.filterManagementRows(rows,{...view,filters:{...view.filters,...patch}}).map(row=>row.skuId);
@@ -163,4 +163,109 @@ test("compares 50,000 rows from each source using exact SKU identifiers",()=>{
   assert.equal(totals.tcgQuantity,size*2);
   assert.equal(totals.sortQuantity,size*3);
   assert.equal(totals.discrepancies,size);
+});
+
+const testSeller={name:"Test storefront",id:"100",url:"",marketplaceKey:"test-key"};
+const storefrontListing=(id,changes={})=>({
+  listingId:"listing-"+id,productConditionId:10000+id,sellerKey:"TEST-KEY",quantity:2,sellerPrice:1.5,
+  condition:"Near Mint",printing:"Normal",language:"English",sellerShippingPrice:0.75,directInventory:999,...changes,
+});
+const storefrontProduct=(id,changes={})=>({
+  productId:id,productName:"Test Card "+id,setName:"Test Set",setCode:"TS",rarityName:"Rare",
+  marketPrice:2,customAttributes:{number:"001/120"},listings:[storefrontListing(id)],...changes,
+});
+const page=(products,totalResults=products.length)=>Response.json({results:[{results:products,totalResults}]});
+const refresh=(responses,overrides={})=>management.fetchMarketplaceInventory(testSeller,{
+  allowed:true,signal:new AbortController().signal,onProgress:()=>{},waitBetweenPages:async()=>{},
+  fetchPage:async()=>responses.shift()??assert.fail("Unexpected retry or extra page"),...overrides,
+});
+
+test("requests separate English and Japanese product lines, paginates, and deduplicates listing rows",async()=>{
+  const first=Array.from({length:50},(_,index)=>storefrontProduct(index+1));
+  const normal=storefrontListing(1);
+  first[0].listings=[normal,{...normal},storefrontListing(110,{printing:"Reverse Holofoil",sellerPrice:2.5,quantity:1})];
+  const japanese=storefrontProduct(102,{productLineName:"Pokémon (Japan)",listings:[storefrontListing(102,{language:"JP"})]});
+  const responses=[page(first,51),page([storefrontProduct(51)],51),page([japanese])];
+  const seen=[],progress=[];
+  const inventory=await refresh(responses,{
+    fetchPage:async(url,request)=>{
+      assert.equal(new URL(url).hostname,"mp-search-api.tcgplayer.com");
+      assert.equal(request.method,"POST");
+      assert.equal(request.credentials,"omit");
+      const body=JSON.parse(request.body);
+      assert.deepEqual(body.listingSearch.filters.term.sellerKey,[testSeller.marketplaceKey]);
+      assert.equal(body.size,50);
+      seen.push([body.filters.term.productLineName[0],body.from]);
+      return responses.shift()??assert.fail("Unexpected page");
+    },
+    onProgress:value=>progress.push([value.productLine,value.completed,value.total]),
+  });
+  assert.deepEqual(seen,[["pokemon",0],["pokemon",50],["pokemon-japan",0]]);
+  assert.deepEqual(progress,[["pokemon",50,51],["pokemon",51,51],["pokemon-japan",1,1]]);
+  assert.equal(inventory.cards.length,53);
+  assert.equal(inventory.duplicates,1);
+  assert.equal(inventory.complete,true);
+  assert.equal(inventory.marketplaceSellerKey,testSeller.marketplaceKey);
+  assert.equal(inventory.cards[0].quantity,2);
+  assert.equal(inventory.cards[0].skuId,"10001");
+  assert.equal(inventory.cards[0].shippingPrice,75);
+  assert.equal(inventory.cards[1].printing,"Reverse Holofoil");
+  assert.equal(inventory.cards.at(-1).language,"Japanese");
+  assert.equal(management.sellerSnapshotMatches({...testSeller,name:"Renamed"},inventory),true);
+  assert.equal(management.sellerSnapshotMatches({...testSeller,marketplaceKey:"other"},inventory),false);
+});
+
+test("uses product prices for totals and compares exact SKUs or fully matching card metadata",async()=>{
+  const seller=await refresh([
+    page([storefrontProduct(1,{listings:[storefrontListing(1),storefrontListing(101,{printing:"Reverse Holofoil",quantity:1,sellerPrice:3})]})]),
+    page([storefrontProduct(2,{setName:"Japan Set",setCode:"JS",marketPrice:0,listings:[storefrontListing(2,{language:"JP"})]})]),
+  ]);
+  const columns="SKU ID,Product ID,Name,Set,Card Number,Condition,Printing,Language,Quantity,Your Price";
+  const owned=snapshot(columns+"\n10001,1,Test Card 1,Test Set,001/120,NM,Normal,English,4,1.25\n"+
+    ",,Test Card 1,TS,1/120,NM,Reverse Holo,EN,1,3\n"+
+    ",,Different variant,Japan Set,001/120,NM,Normal,English,2,1.5","sortswift");
+  const rows=compare(seller,owned,{"2":[{productId:"2",printing:"Normal",cents:500}]});
+  const first=rows.find(row=>row.listingId==="listing-1"), reverse=rows.find(row=>row.listingId==="listing-101");
+  const japanese=rows.find(row=>row.listingId==="listing-2");
+  assert.equal(first.status,"Quantity Mismatch");
+  assert.equal(first.quantityDifference,2);
+  assert.equal(first.sortPriceDifference,25);
+  assert.equal(first.priceSource,"TCGplayer marketplace · Product");
+  assert.equal(first.priceDifference,-50);
+  assert.equal(first.pricePercent,-25);
+  assert.equal(first.listingValue,300);
+  assert.equal(first.marketValue,400);
+  assert.equal(reverse.status,"Matched");
+  assert.equal(reverse.marketPrice,200);
+  assert.equal(reverse.rarity,"Rare");
+  assert.equal(japanese.status,"Missing from SortSwift");
+  assert.equal(japanese.marketPrice,null);
+  assert.equal(japanese.pricePercent,null);
+  assert.equal(rows.find(row=>row.name==="Different variant").status,"Missing from TCGplayer");
+  assert.deepEqual(management.managementTotals(rows),{
+    products:2,listings:3,tcgQuantity:5,sortQuantity:7,listedValue:900,marketValue:600,difference:0,
+    above:1,below:1,discrepancies:3,missingTcg:1,missingSort:1,unverified:0,
+  });
+  const ambiguous=snapshot(columns+"\n,,A,TS,001/120,NM,Normal,EN,7,1\n,,B,Test Set,001/120,NM,Normal,EN,1,2","sortswift");
+  const ambiguousRows=compare(seller,ambiguous);
+  assert.equal(ambiguousRows.find(row=>row.listingId==="listing-1").status,"Unable to Verify");
+  assert(ambiguousRows.filter(row=>row.name==="A"||row.name==="B").every(row=>row.status==="Unable to Verify"));
+  const oldView={...management.defaultManagementView,columnVersion:undefined,columns:["name","listPrice"]};
+  const restored=management.restoreManagementView(oldView);
+  assert.deepEqual(restored.columns,["name","listPrice","rarity","listingValue","marketValue"]);
+  assert.deepEqual(management.restoreManagementView({...restored,columns:["name"]}).columns,["name"]);
+});
+
+test("blocks unpermitted live calls and rejects rate limits, wrong sellers and partial pages",async()=>{
+  await assert.rejects(refresh([],{allowed:false}),/permission/);
+  await assert.rejects(refresh([new Response(null,{status:429,headers:{"Retry-After":"120"}})]),problem=>
+    problem instanceof management.MarketplaceRateLimitError && problem.retryAt>Date.now()+110_000);
+  await assert.rejects(refresh([page([storefrontProduct(1,{listings:[storefrontListing(1,{sellerKey:"other"})]})])]),/Seller Key/);
+  await assert.rejects(refresh([page([storefrontProduct(1,{listings:[storefrontListing(1,{quantity:undefined})]})])]),/invalid ID or quantity/);
+  await assert.rejects(refresh([page([storefrontProduct(1)],3)]),/incomplete/);
+  const first=Array.from({length:50},(_,index)=>storefrontProduct(index+1));
+  await assert.rejects(refresh([page(first,51),page([first[0]],51)]),/repeated a product/);
+  await assert.rejects(refresh([page(first,51),page([storefrontProduct(51),storefrontProduct(52)],52)]),/count changed/);
+  await assert.rejects(refresh([page(first,5000)]),/request limit/);
+  await assert.rejects(refresh([page([]),new Response(null,{status:503})]),/HTTP 503/);
 });

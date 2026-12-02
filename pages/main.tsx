@@ -37,7 +37,8 @@ function App(){
   const signOut=()=>{const scope=inventoryCacheScope();sessionStorage.removeItem(sessionKey);setSession("signed-out");if(scope)void clearInventoryCache(scope).catch(()=>{});};
   const page=new URLSearchParams(location.search).get("page");
   if(page==="tcg-management")
-    return <Suspense fallback={<main className="signin">Loading TCG Management…</main>}><TCGManagement onSignOut={signOut}/></Suspense>;
+    return <Suspense fallback={<main className="signin">Loading TCG Management…</main>}><TCGManagement onSignOut={signOut}
+      marketplaceRefreshAllowed={import.meta.env.VITE_TCGPLAYER_MARKETPLACE_PERMITTED==="true"}/></Suspense>;
   if(page==="tournament-demand")
     return <Suspense fallback={<main className="signin">Loading Tournament Demand…</main>}><TournamentDemand onSignOut={signOut}/></Suspense>;
   return <Inventory onSignOut={signOut}/>;

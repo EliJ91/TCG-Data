@@ -3,7 +3,7 @@ import ImportWorker from "./import.worker?worker";
 
 export function runImportWorker<T = any>(
   text: string,
-  operation: "analyze" | "prepare" | "tournament" | "management-seller" | "management-sortswift" | "management-prices",
+  operation: "analyze" | "prepare" | "tournament" | "management-sortswift" | "management-prices",
   mapping?: Mapping,
 ): Promise<T> {
   return new Promise((resolve,reject)=>{

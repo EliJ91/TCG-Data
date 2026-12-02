@@ -2,12 +2,15 @@ import { numericFilterValue } from "./domain";
 import type { ManagementRow } from "./tcg-management";
 
 export const managementColumns=[
-  {key:"image",label:"Image"},{key:"name",label:"Card Name"},{key:"number",label:"Card Number"},
-  {key:"set",label:"Set"},{key:"condition",label:"Condition"},{key:"printing",label:"Printing"},{key:"language",label:"Language"},
-  {key:"tcgQuantity",label:"TCGplayer Quantity"},{key:"sortQuantity",label:"SortSwift Quantity"},
-  {key:"quantityDifference",label:"Quantity Difference"},{key:"listPrice",label:"My Price"},{key:"marketPrice",label:"Market Price"},
-  {key:"priceDifference",label:"Price Difference"},{key:"pricePercent",label:"Price Difference %"},{key:"status",label:"Inventory Status"},
-  {key:"skuId",label:"SKU ID"},{key:"productId",label:"Product ID"},
+  {key:"image",label:"Card Image"},{key:"name",label:"Card Name"},{key:"number",label:"Card Number"},
+  {key:"set",label:"Set"},{key:"rarity",label:"Rarity"},{key:"condition",label:"Condition"},{key:"printing",label:"Printing"},{key:"language",label:"Language"},
+  {key:"tcgQuantity",label:"Quantity"},{key:"listPrice",label:"My Price"},{key:"marketPrice",label:"TCGplayer Market Price"},
+  {key:"priceDifference",label:"Price Difference ($)"},{key:"pricePercent",label:"Price Difference (%)"},
+  {key:"sortQuantity",label:"SortSwift Quantity"},{key:"quantityDifference",label:"Quantity Discrepancy"},
+  {key:"listingValue",label:"Total Listing Value"},{key:"marketValue",label:"Total Market Value"},{key:"status",label:"Inventory Status"},
+  {key:"skuId",label:"SKU ID"},{key:"productId",label:"Product ID"},{key:"listingId",label:"Listing ID"},
+  {key:"setCode",label:"Set Code"},{key:"shippingPrice",label:"Shipping Price"},
+  {key:"sortPrice",label:"SortSwift Price"},{key:"sortPriceDifference",label:"SortSwift Price Difference"},
 ] as const;
 export type ManagementColumn = typeof managementColumns[number]["key"];
 
@@ -20,7 +23,7 @@ export type ManagementFilters = {
   minimum: string;
   maximum: string;
   pricePosition: "" | "above" | "below";
-  comparison: "" | "discrepancies" | "missing-tcg" | "missing-sort" | "unverified";
+  comparison: "" | "discrepancies" | "missing-tcg" | "missing-sort" | "price-discrepancies" | "unverified";
 };
 export const emptyManagementFilters: ManagementFilters={
   search:"",set:"",condition:"",language:"",printing:"",minimum:"",maximum:"",pricePosition:"",comparison:"",
@@ -31,11 +34,19 @@ export type ManagementView = {
   descending: boolean;
   columns: ManagementColumn[];
   pageSize: number;
+  columnVersion?: number;
 };
+const optionalColumns=new Set<ManagementColumn>(["listingId","setCode","shippingPrice","sortPrice","sortPriceDifference"]);
 export const defaultManagementView: ManagementView={
   filters:emptyManagementFilters,sort:"name",descending:false,
-  columns:managementColumns.map(column=>column.key),pageSize:50,
+  columns:managementColumns.map(column=>column.key).filter(key=>!optionalColumns.has(key)),pageSize:50,columnVersion:1,
 };
+
+export function restoreManagementView(view: ManagementView) {
+  if (view.columnVersion===defaultManagementView.columnVersion) return view;
+  return {...view,columnVersion:defaultManagementView.columnVersion,
+    columns:[...new Set<ManagementColumn>([...view.columns,"rarity","listingValue","marketValue"])]};
+}
 
 const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
 export const managementFacets=["set","condition","language","printing"] as const;
@@ -58,6 +69,7 @@ export function filterManagementRows(rows: ManagementRow[], view: ManagementView
     if (filters.pricePosition==="below" && (row.priceDifference??0)>=0) return false;
     if (filters.comparison==="missing-tcg") return row.status==="Missing from TCGplayer";
     if (filters.comparison==="missing-sort") return row.status==="Missing from SortSwift";
+    if (filters.comparison==="price-discrepancies") return Boolean(row.sortPriceDifference);
     if (filters.comparison==="unverified") return row.status==="Unable to Verify" || row.status==="Unmatched Product";
     if (filters.comparison==="discrepancies")
       return ["Quantity Mismatch","Missing from TCGplayer","Missing from SortSwift"].includes(row.status);

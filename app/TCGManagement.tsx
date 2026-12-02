@@ -1,21 +1,24 @@
 "use client";
 
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Columns3, Layers3, RefreshCw, Settings2, Upload } from "lucide-react";
 import { appHome, inventoryCacheScope } from "../lib/client-api";
 import { runImportWorker } from "../lib/import-client";
 import {
-  checkSellerIdentity, compareManagement, managementTotals, sellerConfig, sellerSnapshotMatches,
+  checkSellerIdentity, compareManagement, configuredMarketplaceSellerKey, managementTotals, marketplaceSellerKey,
+  sellerConfig, sellerSnapshotMatches,
   type CatalogCard, type DailyPrice, type ManagementInventory, type ManagementRow, type ParsedManagementInventory, type Seller,
 } from "../lib/tcg-management";
 import {
   emptyManagementWorkspace, flagManagementIssue, readManagementWorkspace, saveManagementImports, saveManagementPreference,
+  saveMarketplaceSnapshot,
   type ManagementSource, type ManagementWorkspace,
 } from "../lib/tcg-management-cache";
 import {
   defaultManagementView, emptyManagementFilters, filterManagementRows, managementColumns, managementFacets, managementFilterValues,
   type ManagementColumn, type ManagementFilters, type ManagementView,
 } from "../lib/tcg-management-view";
+import { fetchMarketplaceInventory, MarketplaceRateLimitError } from "../lib/tcg-marketplace";
 import CardImagePreview, { type CardImage } from "./CardImagePreview";
 import CardNameLink from "./CardNameLink";
 import ColumnDialog from "./ColumnDialog";
@@ -27,12 +30,14 @@ import WorkspaceNav from "./WorkspaceNav";
 const emptyPrices={};
 const pageSizes=[25,50,100];
 const filterLabels={set:"Set",condition:"Condition",language:"Language",printing:"Printing"};
-const priceColumns=new Set<ManagementColumn>(["listPrice","marketPrice","priceDifference"]);
+const priceColumns=new Set<ManagementColumn>(["listPrice","marketPrice","priceDifference","pricePercent","listingValue",
+  "marketValue","shippingPrice","sortPrice","sortPriceDifference"]);
 const money=new Intl.NumberFormat(undefined,{style:"currency",currency:"USD"});
 const percent=new Intl.NumberFormat(undefined,{style:"percent",maximumFractionDigits:1});
 const number=new Intl.NumberFormat(undefined);
 const dateFormat=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"});
 const imageColumn={key:"csv:Image",label:"Image",kind:"text"} as const;
+const refreshCooldownKey="tcg-management-marketplace-retry";
 const toMoney=(cents: number | null)=>cents===null?"—":money.format(cents/100);
 const date=(time: number | null)=>time===null?"—":dateFormat.format(time);
 const message=(problem: unknown)=>problem instanceof Error?problem.message:String(problem);
@@ -44,7 +49,7 @@ function PriceCell({row,column}: {row: ManagementRow; column: "listPrice"|"marke
     ? <span className="muted" title="Market price unavailable">—</span>
     : <>{toMoney(value)}<small className="management-cell-note">{row.priceSource}</small></>;
   const difference=column==="priceDifference"||column==="pricePercent";
-  const color=value===null?"muted":difference && value<0?"management-below":difference && value>0?"danger-text":undefined;
+  const color=value===null?"muted":difference && value>0?"management-positive":difference && value<0?"danger-text":undefined;
   const display=column==="pricePercent"?(value===null?"—":percent.format(value/100)):toMoney(value);
   return <span className={color}>{display}</span>;
 }
@@ -54,30 +59,33 @@ function ManagementCell({row,column,openImage}: {row: ManagementRow; column: Man
   if (column==="name") return <CardNameLink productId={row.productId}>{row.name||"—"}</CardNameLink>;
   if (column==="marketPrice" || column==="listPrice" || column==="priceDifference" || column==="pricePercent")
     return <PriceCell row={row} column={column}/>;
-  if (column==="status") return <span className={"management-status "+(row.status==="Matched"?"management-below":row.status.startsWith("Missing")||row.status==="Quantity Mismatch"?"management-discrepancy":"muted")}>{row.status}</span>;
+  if (column==="listingValue" || column==="marketValue" || column==="shippingPrice" || column==="sortPrice" || column==="sortPriceDifference")
+    return toMoney(row[column]);
+  if (column==="status") return <span className={"management-status "+(row.status==="Matched"?"management-positive":row.status.startsWith("Missing")||row.status==="Quantity Mismatch"?"management-discrepancy":"muted")}>{row.status}</span>;
   const value=row[column];
   return typeof value==="number"?formatCount(value):value||"—";
 }
 
 function SellerSettings({seller,error,onSave,onClose}: {
-  seller: Seller; error: string; onSave: (name: string, reference: string)=>Promise<void>; onClose: ()=>void;
+  seller: Seller; error: string; onSave: (name: string, reference: string, key: string)=>Promise<void>; onClose: ()=>void;
 }) {
   const [name,setName]=useState(seller.name);
   const [reference,setReference]=useState(seller.url||seller.id);
+  const [key,setKey]=useState(()=>configuredMarketplaceSellerKey(seller));
   const [saving,setSaving]=useState(false);
   return <Modal title="TCG Management settings" error={error} onClose={()=>{if(!saving)onClose();}}>
     <form onSubmit={event=>{
       event.preventDefault();
       setSaving(true);
-      void onSave(name,reference).finally(()=>setSaving(false));
+      void onSave(name,reference,key).finally(()=>setSaving(false));
     }}>
       <div className="modal-body management-form">
         <label>Storefront name<input value={name} maxLength={100} required onChange={event=>setName(event.target.value)}/></label>
         <label>TCGplayer storefront URL or seller ID
           <input value={reference} maxLength={2048} onChange={event=>setReference(event.target.value)}/>
         </label>
-        {seller.id && <p className="muted">Seller ID {seller.id}</p>}
-        <p className="muted">The app checks seller information when the export includes it. You can confirm your storefront on TCGplayer.</p>
+        <label>TCGplayer Seller Key<input value={key} maxLength={80} autoComplete="off"
+          onChange={event=>setKey(event.target.value)}/></label>
         <a className="text-button" href={seller.url||"https://www.tcgplayer.com/sellers"} target="_blank" rel="noreferrer">
           {seller.url?"Open configured storefront":"Find a seller on TCGplayer"}
         </a>
@@ -90,7 +98,9 @@ function SellerSettings({seller,error,onSave,onClose}: {
   </Modal>;
 }
 
-export default function TCGManagement({onSignOut,legacyScope}: {onSignOut?:()=>void;legacyScope?:string}) {
+export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshAllowed=false}: {
+  onSignOut?:()=>void;legacyScope?:string;marketplaceRefreshAllowed?:boolean;
+}) {
   const [workspace,setWorkspace]=useState<ManagementWorkspace>(emptyManagementWorkspace);
   const [loaded,setLoaded]=useState(false);
   const [page,setPage]=useState(1);
@@ -102,26 +112,27 @@ export default function TCGManagement({onSignOut,legacyScope}: {onSignOut?:()=>v
   const [status,setStatus]=useState("");
   const [storageError,setStorageError]=useState("");
   const writing=useRef(false);
+  const refreshController=useRef<AbortController|null>(null);
+  const refreshRetryAt=useRef(0);
   const viewWriter=useRef<Promise<unknown>>(Promise.resolve());
-  const scope=()=>legacyScope??inventoryCacheScope();
+  const scope=useCallback(()=>legacyScope??inventoryCacheScope(),[legacyScope]);
 
   useEffect(()=>{
     const key=scope();
-    if (!key) {
-      setStorageError("Sign in to open your TCG Management workspace.");
-      setLoaded(true);
-      return;
-    }
     let active=true;
-    void readManagementWorkspace(key).then(saved=>{
+    const restoring=key?readManagementWorkspace(key):Promise.reject(Error("Sign in is required."));
+    void restoring.then(saved=>{
       if (active) setWorkspace(saved);
     }).catch(()=>{
-      if (active) setStorageError("This browser could not open the saved TCG Management workspace.");
+      if (active) setStorageError(key?"This browser could not open the saved TCG Management workspace.":"Sign in to open your TCG Management workspace.");
     }).finally(()=>{
       if (active) setLoaded(true);
     });
-    return ()=>{active=false;};
-  },[legacyScope]);
+    return ()=>{
+      active=false;
+      refreshController.current?.abort();
+    };
+  },[scope]);
 
   const ready=loaded && !storageError && !progress;
   const open=(target: typeof dialog)=>{
@@ -141,16 +152,70 @@ export default function TCGManagement({onSignOut,legacyScope}: {onSignOut?:()=>v
   };
   const changeFilters=(patch: Partial<ManagementFilters>)=>changeView({filters:{...workspace.view.filters,...patch}});
 
-  const saveSeller=async (name: string, reference: string)=>{
+  const saveSeller=async (name: string, reference: string, marketplaceKey: string)=>{
     setDialogError("");
     try {
       const key=scope();
       if (!key) throw Error("Sign in before saving seller settings.");
-      const seller=sellerConfig(name,reference);
+      const seller={...sellerConfig(name,reference),marketplaceKey:marketplaceSellerKey(marketplaceKey)};
       await saveManagementPreference(key,"seller",seller);
       setWorkspace(current=>({...current,seller}));
       setDialog(null);
     } catch (problem) { setDialogError(message(problem)); }
+  };
+
+  const refreshInventory=async ()=>{
+    if (writing.current || !marketplaceRefreshAllowed) return;
+    const key=scope();
+    if (!key) {setError("Sign in before refreshing inventory.");return;}
+    const controller=new AbortController();
+    const startedAt=Date.now();
+    refreshController.current=controller;
+    writing.current=true;
+    setError("");
+    setStatus("");
+    setProgress({text:"Connecting to TCGplayer…",completed:0,total:1});
+    const refresh=async ()=>{
+      let retryAt=refreshRetryAt.current;
+      try {
+        const saved=Number(localStorage.getItem(refreshCooldownKey));
+        if (Number.isFinite(saved)) retryAt=Math.max(retryAt,saved);
+      } catch {}
+      if (Date.now()<retryAt) throw Error("TCGplayer refresh is paused until "+date(retryAt)+".");
+      const listed=await fetchMarketplaceInventory(workspace.seller,{
+        allowed:marketplaceRefreshAllowed,signal:controller.signal,onProgress:({productLine,completed,total})=>{
+          const label=productLine==="pokemon-japan"?"Pokémon Japan":"Pokémon";
+          setProgress({text:label+" · "+formatCount(completed)+" of "+formatCount(total)+" products",
+            completed:total?completed:1,total:Math.max(total,1)});
+        },
+      });
+      controller.signal.throwIfAborted();
+      const saved=await saveMarketplaceSnapshot(key,listed,startedAt);
+      if (!saved) throw Error("Seller settings or inventory changed in another tab. Refresh again with the current settings.");
+      setWorkspace(current=>({...current,...saved}));
+      setPage(1);
+      setStatus("Refreshed "+formatCount(listed.cards.length)+" listings.");
+    };
+    try {
+      if (navigator.locks) {
+        await navigator.locks.request("tcg-management-refresh:"+key,{ifAvailable:true},async lock=>{
+          if (!lock) throw Error("An inventory refresh is already running in another tab.");
+          await refresh();
+        });
+      } else {
+        await refresh();
+      }
+    } catch (problem) {
+      if (problem instanceof MarketplaceRateLimitError) {
+        refreshRetryAt.current=problem.retryAt;
+        try { localStorage.setItem(refreshCooldownKey,String(problem.retryAt)); } catch {}
+      }
+      if (!controller.signal.aborted) setError(message(problem)+" Your previous inventory remains available.");
+    } finally {
+      refreshController.current=null;
+      writing.current=false;
+      setProgress(null);
+    }
   };
 
   const importFiles=async (files: ManagementFiles)=>{
@@ -158,10 +223,9 @@ export default function TCGManagement({onSignOut,legacyScope}: {onSignOut?:()=>v
     const key=scope();
     if (!key) {setDialogError("Sign in before importing inventory.");return;}
     writing.current=true;
-    const total=Number(!!files.listed)+Number(!!files.owned)+files.market.length;
+    const total=Number(!!files.owned)+files.market.length;
     let completed=0;
     const attempted: ManagementSource[]=[];
-    if (files.listed) attempted.push("listed");
     if (files.owned) attempted.push("owned");
     if (files.market.length) attempted.push("market");
     let filename="";
@@ -174,14 +238,6 @@ export default function TCGManagement({onSignOut,legacyScope}: {onSignOut?:()=>v
     setDialogError("");
     setStatus("");
     try {
-      if (files.listed) {
-        reading(files.listed);
-        const parsed=await runImportWorker<ParsedManagementInventory>(await files.listed.text(),"management-seller");
-        checkSellerIdentity(workspace.seller,parsed.identity);
-        patch.listed={...parsed,filename,importedAt,file:files.listed,complete:files.listedComplete,
-          seller:{name:workspace.seller.name,id:workspace.seller.id||parsed.identity.id}};
-        completed++;
-      }
       if (files.owned) {
         reading(files.owned);
         const parsed=await runImportWorker<ParsedManagementInventory>(await files.owned.text(),"management-sortswift");
@@ -221,7 +277,7 @@ export default function TCGManagement({onSignOut,legacyScope}: {onSignOut?:()=>v
 
   const {seller,listed,owned,market,catalog,view,issues}=workspace;
   const sellerMatches=Boolean(listed && sellerSnapshotMatches(seller,listed));
-  const sellerFileMatches=sellerMatches && listed ? checkSellerIdentity(seller,listed.identity) : false;
+  const sellerFileMatches=sellerMatches && listed && !listed.marketplaceSellerKey ? checkSellerIdentity(seller,listed.identity) : false;
   const rows=useMemo(()=>compareManagement(
     listed && issues.listed ? {...listed,complete:false} : listed,
     owned && issues.owned ? {...owned,complete:false} : owned,
@@ -258,27 +314,31 @@ export default function TCGManagement({onSignOut,legacyScope}: {onSignOut?:()=>v
       <div className="page-heading management-heading">
         <div><h1>TCG Management</h1><p>{seller.name}</p></div>
         <div className="actions">
-          <button className="button" disabled={!ready} onClick={()=>open("listed")}><RefreshCw size={16}/> Refresh TCGplayer Inventory</button>
+          <button className="button primary" disabled={!ready || !marketplaceRefreshAllowed} onClick={()=>void refreshInventory()}><RefreshCw size={16}/> Refresh Inventory</button>
           <button className="button" disabled={!ready} onClick={()=>open("market")}><RefreshCw size={16}/> Refresh Market Prices</button>
           <button className="button" disabled={!ready} onClick={()=>open("owned")}><Upload size={16}/> {owned?"Replace SortSwift CSV":"Upload SortSwift CSV"}</button>
-          <button className="button primary" disabled={!ready} onClick={()=>open("all")}><RefreshCw size={16}/> Refresh All</button>
         </div>
       </div>
-      <p className="management-source-note muted">Live TCGplayer API access is unavailable. Refresh from Seller Portal exports. TCGCSV provides optional daily product prices.</p>
+      <p className="management-source-note muted">{marketplaceRefreshAllowed
+        ?"Refresh Inventory retrieves live Pokémon and Pokémon Japan listings for the configured Seller Key."
+        :"Live storefront refresh is awaiting TCGplayer’s permission."}</p>
       <dl className="management-sources" aria-label="Data sources">
-        <div><dt>TCGplayer inventory refresh</dt><dd>{date(listed?.importedAt??null)}</dd>
-          {listed && <dd className="management-source-detail">{listed.filename} · {listed.complete?"Complete export":"Partial or unconfirmed export"}
-            {sellerFileMatches?" · Seller details match":" · Seller not verified"}</dd>}</div>
+        <div><dt>{listed?.marketplaceSellerKey || !listed?"Last Successful Refresh":"Saved TCGplayer snapshot"}</dt><dd>{date(listed?.importedAt??null)}</dd>
+          {listed && <dd className="management-source-detail">{listed.filename} · {listed.marketplaceSellerKey
+            ? sellerMatches?"Seller Key verified":"Previous Seller Key"
+            : (listed.complete?"Complete export":"Partial or unconfirmed export")+(sellerFileMatches?" · Seller details match":" · Seller not verified")}</dd>}</div>
         <div><dt>Market price refresh</dt><dd>{date(priceTimestamp)}</dd>
           {market && <dd className="management-source-detail">TCGCSV daily · {date(market.importedAt)}</dd>}</div>
         <div><dt>SortSwift CSV upload</dt><dd>{date(owned?.importedAt??null)}</dd>
           {owned && <dd className="management-source-detail">{owned.filename} · {owned.complete?"Complete export":"Partial or unconfirmed export"}</dd>}</div>
-        <div><dt>Data API requests</dt><dd>0</dd><dd className="management-source-detail">Local file imports</dd></div>
       </dl>
       {storageError && <p className="banner error" role="alert">{storageError}</p>}
       {error && <p className="banner error" role="alert">{error}</p>}
       {status && <p className="banner notice" role="status">{status}</p>}
-      {listed && !sellerMatches && <p className="banner notice" role="status">This snapshot belongs to the previous seller configuration. Import the configured seller’s export to verify the comparison.</p>}
+      {progress && !dialog && <div className="management-progress banner notice" role="status">
+        <p>{progress.text}</p><progress aria-label="Inventory refresh progress" value={progress.completed} max={progress.total}/>
+      </div>}
+      {listed && !sellerMatches && <p className="banner notice" role="status">This snapshot belongs to the previous seller configuration. Load inventory for the configured seller to verify the comparison.</p>}
       {staleSource("TCGplayer inventory",issues.listed,listed)}
       {staleSource("SortSwift inventory",issues.owned,owned)}
       {staleSource("Daily market prices",issues.market,market)}
@@ -286,14 +346,15 @@ export default function TCGManagement({onSignOut,legacyScope}: {onSignOut?:()=>v
         <p className="banner notice" role="status">Conflicting rows and invalid quantities are marked Unable to Verify. Missing claims are withheld for incomplete exports.</p>}
       {haveData ? <>
         <dl className="management-metrics" aria-label="Inventory summary">
-          <div><dt>Unique TCGplayer listings</dt><dd>{listed?formatCount(totals.listings):"—"}</dd></div>
-          <div><dt>TCGplayer cards</dt><dd>{listed?formatCount(totals.tcgQuantity):"—"}</dd></div>
+          <div><dt>Unique products</dt><dd>{listed?formatCount(totals.products):"—"}</dd></div>
+          <div><dt>Unique listings</dt><dd>{listed?formatCount(totals.listings):"—"}</dd></div>
+          <div><dt>Total card quantity</dt><dd>{listed?formatCount(totals.tcgQuantity):"—"}</dd></div>
           <div><dt>SortSwift cards</dt><dd>{owned?formatCount(totals.sortQuantity):"—"}</dd></div>
-          <div><dt>Listed inventory value</dt><dd>{toMoney(totals.listedValue)}</dd></div>
-          <div><dt>Market value of listed stock</dt><dd>{toMoney(totals.marketValue)}</dd></div>
-          <div><dt>Difference on priced stock</dt><dd>{toMoney(totals.difference)}</dd></div>
-          <div><dt>Cards above market</dt><dd>{formatCount(totals.above)}</dd></div>
-          <div><dt>Cards below market</dt><dd>{formatCount(totals.below)}</dd></div>
+          <div><dt>Total listed inventory value</dt><dd>{toMoney(totals.listedValue)}</dd></div>
+          <div><dt>Total market inventory value</dt><dd>{toMoney(totals.marketValue)}</dd></div>
+          <div><dt>Overall price difference</dt><dd>{toMoney(totals.difference)}</dd></div>
+          <div><dt>Listings above market</dt><dd>{formatCount(totals.above)}</dd></div>
+          <div><dt>Listings below market</dt><dd>{formatCount(totals.below)}</dd></div>
           <div><dt>Inventory discrepancies</dt><dd>{formatCount(totals.discrepancies)}</dd></div>
           <div><dt>Missing from TCGplayer</dt><dd>{formatCount(totals.missingTcg)}</dd></div>
           <div><dt>Missing from SortSwift</dt><dd>{formatCount(totals.missingSort)}</dd></div>
@@ -302,7 +363,7 @@ export default function TCGManagement({onSignOut,legacyScope}: {onSignOut?:()=>v
         <section className="inventory-panel" aria-label="Inventory comparison">
           <div className="management-toolbar">
             <label className="management-search">Search
-              <input type="search" placeholder="Name, set, SKU or Product ID" value={view.filters.search}
+              <input type="search" placeholder="Name, set, SKU, listing or product ID" value={view.filters.search}
                 onChange={event=>changeFilters({search:event.target.value})}/>
             </label>
             <div className="actions">
@@ -333,6 +394,7 @@ export default function TCGManagement({onSignOut,legacyScope}: {onSignOut?:()=>v
               <select value={view.filters.comparison} onChange={event=>changeFilters({comparison:event.target.value as ManagementFilters["comparison"]})}>
                 <option value="">All statuses</option><option value="discrepancies">Inventory discrepancies</option>
                 <option value="missing-tcg">Missing from TCGplayer</option><option value="missing-sort">Missing from SortSwift</option>
+                <option value="price-discrepancies">SortSwift price discrepancies</option>
                 <option value="unverified">Unable to verify</option>
               </select>
             </label>
@@ -359,8 +421,11 @@ export default function TCGManagement({onSignOut,legacyScope}: {onSignOut?:()=>v
             </div>
           </div>
         </section>
-        <p className="management-source-note muted">Valuations use TCGplayer quantities and available prices. Missing cards are confirmed only against a complete export.</p>
-      </> : loaded && !storageError && <p className="management-empty muted">Import a TCGplayer Seller Portal export and a SortSwift CSV to compare inventory.</p>}
+        <p className="management-source-note muted">{listed?.marketplaceSellerKey && "TCGplayer marketplace prices apply to the product across all variants. "}
+          Market totals and price differences include listings with available prices. Missing cards are confirmed against complete snapshots.</p>
+      </> : loaded && !storageError && <p className="management-empty muted">{marketplaceRefreshAllowed
+        ?"Refresh Inventory loads your storefront. Upload a SortSwift CSV to compare it."
+        :"You can upload your SortSwift CSV now to prepare for a storefront comparison."}</p>}
     </main>
     {dialog==="settings" && <SellerSettings seller={seller} error={dialogError} onSave={saveSeller} onClose={()=>setDialog(null)}/>}
     {dialog==="columns" && <ColumnDialog columns={[...managementColumns]} visibleColumns={view.columns}

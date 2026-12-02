@@ -8,7 +8,8 @@ export default async function Home({searchParams}: {searchParams: Promise<{page?
   const user = await getChatGPTUser();
   const page=(await searchParams).page;
   if (user && page==="tournament-demand") return <TournamentDemand legacyScope={"chatgpt|"+user.userId}/>;
-  if (user && page==="tcg-management") return <TCGManagement legacyScope={"chatgpt|"+user.userId}/>;
+  if (user && page==="tcg-management") return <TCGManagement legacyScope={"chatgpt|"+user.userId}
+    marketplaceRefreshAllowed={process.env.NEXT_PUBLIC_TCGPLAYER_MARKETPLACE_PERMITTED==="true"}/>;
   if (user) return <Inventory />;
   return (
     <main className="signin">

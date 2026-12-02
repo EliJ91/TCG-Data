@@ -24,6 +24,7 @@ jobs:
       - run: npm run build:pages
         env:
           VITE_API_URL: ${{ vars.CLOUDFLARE_API_URL }}
+          VITE_TCGPLAYER_MARKETPLACE_PERMITTED: ${{ vars.TCGPLAYER_MARKETPLACE_PERMITTED }}
       - name: Verify backend URL
         env:
           API_URL: ${{ vars.CLOUDFLARE_API_URL }}

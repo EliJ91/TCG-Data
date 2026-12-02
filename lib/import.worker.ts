@@ -14,8 +14,8 @@ self.onmessage = (event: MessageEvent) => {
       });
     } else if (event.data.operation === "tournament") {
       self.postMessage(prepareDemandCsv(event.data.text));
-    } else if (event.data.operation === "management-seller" || event.data.operation === "management-sortswift") {
-      self.postMessage(parseManagementInventory(event.data.text,event.data.operation==="management-seller" ? "seller" : "sortswift"));
+    } else if (event.data.operation === "management-sortswift") {
+      self.postMessage(parseManagementInventory(event.data.text,"sortswift"));
     } else if (event.data.operation === "management-prices") {
       self.postMessage(parseDailyMarketFile(event.data.text));
     } else self.postMessage(prepareImport(event.data.text, event.data.mapping));

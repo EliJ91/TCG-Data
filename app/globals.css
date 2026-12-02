@@ -1886,7 +1886,7 @@ tbody tr:last-child td {
   overflow: hidden;
   background: var(--line);
 }
-.management-sources { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 18px; }
+.management-sources { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 18px; }
 .management-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 18px 0; }
 .management-sources > div, .management-metrics > div {
   min-width: 0;
@@ -1944,7 +1944,7 @@ tbody tr:last-child td {
 .management-table th button { white-space: nowrap; }
 .management-money { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .management-cell-note { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
-.management-below { color: var(--green); }
+.management-positive { color: var(--green); }
 .management-discrepancy { color: var(--danger); }
 .management-status { white-space: nowrap; }
 .management-empty { padding: 24px; }

@@ -9,6 +9,8 @@ export type ManagementCard = {
   name: string;
   number: string;
   set: string;
+  setCode?: string;
+  rarity?: string;
   condition: string;
   printing: string;
   language: string;
@@ -17,10 +19,12 @@ export type ManagementCard = {
   listPrice: number | null;
   marketPrice: number | null;
   skuMarketPrice: boolean;
+  listingId?: string;
+  shippingPrice?: number | null;
   conflict?: true;
 };
-export type Seller = {name: string; id: string; url: string};
-export const defaultSeller: Seller = {name:"Jerni TCG",id:"",url:""};
+export type Seller = {name: string; id: string; url: string; marketplaceKey?: string};
+export const defaultSeller: Seller = {name:"Jerni TCG",id:"",url:"",marketplaceKey:"b588dfe3"};
 
 type FileInfo = {filename: string; importedAt: number};
 type SellerIdentity = Pick<Seller,"name"|"id">;
@@ -35,6 +39,7 @@ export type ManagementInventory = ParsedManagementInventory & FileInfo & {
   complete: boolean;
   file?: Blob;
   seller?: SellerIdentity;
+  marketplaceSellerKey?: string;
 };
 export type DailyPrice = {productId: string; printing: string; cents: number | null};
 export type DailyPrices = Record<string, DailyPrice[]>;
@@ -44,10 +49,15 @@ export type Catalog = Record<string,CatalogCard>;
 
 const trim=(value: unknown)=>typeof value==="string" ? value.trim() : "";
 const normalized=(value: string)=>normalizeLabel(value.normalize("NFKD").replace(/\p{M}/gu,""));
-const id=(value: string)=>/^\d+$/.test(value) ? value.replace(/^0+/,"") : "";
+const matchLabel=(value: string)=>value.normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase();
+export const numericTcgId=(value: string)=>/^\d+$/.test(value) ? value.replace(/^0+/,"") : "";
+const id=numericTcgId;
 const sellerKey=/^[A-Za-z0-9_-]{1,80}$/;
 const missing=new Set(["","na","unknown","notprovided","notspecified"]);
-const variantValue=(value: string)=>missing.has(normalized(value)) ? "" : value.trim();
+const variantValue=(value: string)=>{
+  const key=normalized(value);
+  return missing.has(key) && (key || !/[\p{L}\p{N}]/u.test(value)) ? "" : value.trim();
+};
 
 const conditionNames: Record<string,string> = {
   nearmint:"NM",nm:"NM",lightlyplayed:"LP",lp:"LP",moderatelyplayed:"MP",mp:"MP",
@@ -73,13 +83,34 @@ function labelVariant(value: string, names: Record<string,string>) {
   return Object.hasOwn(names,key)?names[key]:present;
 }
 
-function moneyCents(value: unknown) {
+export function moneyCents(value: unknown) {
   if (typeof value==="number" && !Number.isFinite(value)) return null;
   const text=String(value??"").trim().replace(/^\$/,"").trim();
   if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(text)) return null;
   const [whole,decimal=""]=text.replaceAll(",","").split(".");
   const cents=Number(whole)*100+Number(decimal.slice(0,2).padEnd(2,"0"))+Number(Number(decimal[2]??0)>=5);
   return Number.isSafeInteger(cents)?cents:null;
+}
+
+export function managementVariant(condition: string, printing: string, language: string) {
+  return {
+    condition:labelVariant(condition,conditionNames),
+    printing:labelVariant(printing,printingNames),
+    language:labelVariant(language,languageNames),
+  };
+}
+
+export function marketplaceSellerKey(value: string) {
+  const key=value.trim().toLowerCase();
+  if (key && !sellerKey.test(key)) throw Error("Enter a valid TCGplayer Seller Key.");
+  return key;
+}
+
+export function configuredMarketplaceSellerKey(seller: Seller) {
+  if (seller.marketplaceKey!==undefined) return seller.marketplaceKey;
+  const defaultStore=normalized(seller.name)===normalized(defaultSeller.name);
+  return defaultStore && ["","904583",defaultSeller.marketplaceKey].includes(seller.id.toLowerCase())
+    ? defaultSeller.marketplaceKey??"" : "";
 }
 
 function quantityFrom(value: string) {
@@ -134,7 +165,8 @@ export function checkSellerIdentity(seller: SellerIdentity, identity: SellerIden
   return Boolean(seller.id && identity.id || seller.name && identity.name);
 }
 
-export function sellerSnapshotMatches(seller: SellerIdentity, snapshot: ManagementInventory) {
+export function sellerSnapshotMatches(seller: Seller, snapshot: ManagementInventory) {
+  if (snapshot.marketplaceSellerKey) return snapshot.marketplaceSellerKey===configuredMarketplaceSellerKey(seller);
   if (!snapshot.seller) return false;
   try {
     const matches=checkSellerIdentity(seller,snapshot.seller);
@@ -144,12 +176,25 @@ export function sellerSnapshotMatches(seller: SellerIdentity, snapshot: Manageme
 }
 
 function variantKey(card: ManagementCard) {
-  return card.productId && card.condition && card.printing && card.language
-    ? JSON.stringify([card.productId,normalized(card.condition),normalized(card.printing),normalized(card.language)]) : "";
+  const variant=variantLabels(card);
+  return card.productId && variant ? JSON.stringify([card.productId,...variant]) : "";
+}
+
+function variantLabels(card: ManagementCard) {
+  return card.condition && card.printing && card.language
+    ? [matchLabel(card.condition),matchLabel(card.printing),matchLabel(card.language)] : null;
+}
+
+function metadataKeys(card: ManagementCard) {
+  const variant=variantLabels(card);
+  const number=matchLabel(variantValue(card.number)).replace(/\s/g,"").replace(/(^|\/)0+(?=\d)/g,"$1");
+  if (!number || !variant) return [];
+  return [...new Set([card.set,card.setCode??""].map(value=>matchLabel(variantValue(value))).filter(Boolean))]
+    .map(set=>JSON.stringify([set,number,...variant]));
 }
 
 function signature(card: ManagementCard) {
-  return JSON.stringify([card.productId,normalized(card.condition),normalized(card.printing),normalized(card.language),
+  return JSON.stringify([card.productId,matchLabel(card.condition),matchLabel(card.printing),matchLabel(card.language),
     card.quantity,card.listPrice,card.marketPrice,card.skuMarketPrice]);
 }
 
@@ -161,7 +206,7 @@ function headersFor(headers: string[]) {
 export function parseManagementInventory(text: string, source: InventorySource): ParsedManagementInventory {
   const {headers,records}=parseCSV(text,{allowEmpty:true});
   const find=headersFor(headers);
-  const sku=find("skuid","sku","tcgplayerskuid","tcgplayersku","marketplaceskuid","yourtcginternalid");
+  const sku=find("skuid","sku","tcgplayerskuid","tcgplayersku","marketplaceskuid","yourtcginternalid","productconditionid");
   const product=find("productid","tcgplayerproductid","tcgplayerproducturl","tcgplayerurl","producturl");
   const tcgId=find("tcgplayerid");
   const primaryQuantity=find("totalquantity","quantity","qty","inventoryquantity","inventoryqty","stock","owned","quantityowned");
@@ -172,6 +217,7 @@ export function parseManagementInventory(text: string, source: InventorySource):
   const name=find("productname","cardname","name","title");
   const number=find("cardnumber","collectornumber","number");
   const set=find("setname","set","expansionname","expansion","setcode");
+  const setCode=find("setcode"), rarity=find("rarity","rarityname");
   const condition=find("condition","cardcondition"), printing=find("printing","variant","foiltype","finish","version"), language=find("language","lang");
   const photo=find("photourl"), image=find("cdnimage","stockcdnimage","imageurl","image","pictureurl");
   const sellerId=find("sellerid","sellerkey","storekey"), sellerName=find("sellername","storename");
@@ -199,10 +245,9 @@ export function parseManagementInventory(text: string, source: InventorySource):
     const theseMarketCents=moneyCents(cell(skuMarket));
     const rowCard: ManagementCard={
       key:"row:"+position,skuId,productId,name:cell(name),number:cell(number),set:cell(set),
-      condition:labelVariant(variant?.[1]??conditionValue,conditionNames),
-      printing:labelVariant(cell(printing)||variant?.[2]||"",printingNames),
-      language:labelVariant(cell(language),languageNames),image:imageValue,quantity:quantityFrom(rawQuantity),
-      listPrice:source==="seller"?moneyCents(cell(sellerPrice)):null,
+      setCode:cell(setCode),rarity:cell(rarity),
+      ...managementVariant(variant?.[1]??conditionValue,cell(printing)||variant?.[2]||"",cell(language)),
+      image:imageValue,quantity:quantityFrom(rawQuantity),listPrice:moneyCents(cell(sellerPrice)),
       marketPrice:source==="seller"?(theseMarketCents??moneyCents(cell(market))):null,
       skuMarketPrice:false,
     };
@@ -297,18 +342,21 @@ export function mergeDailyPrices(current: DailyPrices, entries: DailyPrice[]) {
 }
 
 export type InventoryStatus = "Matched"|"Quantity Mismatch"|"Missing from TCGplayer"|"Missing from SortSwift"|"Unmatched Product"|"Unable to Verify";
-type PriceSource = "TCGplayer export · SKU"|"TCGplayer export · Product"|"TCGCSV daily · Product";
+type PriceSource = "TCGplayer marketplace · Product"|"TCGplayer export · SKU"|"TCGplayer export · Product"|"TCGCSV daily · Product";
 export type ManagementRow = {
   key: string;
   image: string;
   name: string;
   number: string;
   set: string;
+  setCode: string;
+  rarity: string;
   condition: string;
   printing: string;
   language: string;
   skuId: string;
   productId: string;
+  listingId: string;
   tcgQuantity: number | null;
   sortQuantity: number | null;
   quantityDifference: number | null;
@@ -317,6 +365,11 @@ export type ManagementRow = {
   priceSource: PriceSource | null;
   priceDifference: number | null;
   pricePercent: number | null;
+  shippingPrice: number | null;
+  sortPrice: number | null;
+  sortPriceDifference: number | null;
+  listingValue: number | null;
+  marketValue: number | null;
   status: InventoryStatus;
   searchText: string;
 };
@@ -333,15 +386,36 @@ function byIdentity(cards: ManagementCard[], keyOf: (card: ManagementCard)=>stri
   return groups;
 }
 
+function byMetadata(cards: ManagementCard[]) {
+  const groups=new Map<string,{cards:ManagementCard[]; missingProduct:boolean}>();
+  for (const card of cards) {
+    for (const key of metadataKeys(card)) {
+      const group=groups.get(key);
+      if (group) {
+        group.cards.push(card);
+        group.missingProduct ||= !card.productId;
+      } else groups.set(key,{cards:[card],missingProduct:!card.productId});
+    }
+  }
+  return groups;
+}
+
 function indexedCoverage(cards: ManagementCard[]) {
   const products=new Map<string,{missingVariant: number; missingSku: number; missingBoth: number}>();
   const variants=new Set<string>();
-  let withoutSku=0, withoutProduct=0, withoutEither=0;
+  const skus=new Set<string>();
+  let withoutSku=0, withoutProduct=0, withoutEither=0, withoutMetadata=0, withoutProductOrMetadata=0, withoutIdentity=0;
   for (const card of cards) {
     const variant=variantKey(card);
     if (!card.skuId) withoutSku++;
+    else skus.add(card.skuId);
     if (!card.productId) withoutProduct++;
     if (!card.skuId && !card.productId) withoutEither++;
+    if (!metadataKeys(card).length) {
+      withoutMetadata++;
+      if (!card.productId) withoutProductOrMetadata++;
+      if (!card.skuId && !card.productId) withoutIdentity++;
+    }
     if (variant) variants.add(variant);
     if (!card.productId) continue;
     const item=products.get(card.productId)??{missingVariant:0,missingSku:0,missingBoth:0};
@@ -350,23 +424,27 @@ function indexedCoverage(cards: ManagementCard[]) {
     if (!variant && !card.skuId) item.missingBoth++;
     products.set(card.productId,item);
   }
-  return {products,variants,withoutSku,withoutProduct,withoutEither};
+  return {products,variants,skus,withoutSku,withoutProduct,withoutEither,withoutMetadata,withoutProductOrMetadata,withoutIdentity};
 }
 
-function distinguishable(card: ManagementCard, against: ReturnType<typeof indexedCoverage>) {
+function distinguishable(card: ManagementCard, against: ReturnType<typeof indexedCoverage>,
+  metadata: ReturnType<typeof byMetadata>) {
   const variant=variantKey(card);
-  if (variant && against.variants.has(variant)) return false;
+  if (against.variants.has(variant) || against.skus.has(card.skuId)) return false;
+  const keys=metadataKeys(card);
+  if (keys.some(key=>card.productId?metadata.get(key)?.missingProduct:metadata.has(key))) return false;
   const sameProduct=against.products.get(card.productId);
   if (card.skuId) {
     if (!card.productId) return against.withoutSku===0;
-    return against.withoutEither===0 && !(variant?sameProduct?.missingBoth:sameProduct?.missingSku);
+    return !(keys.length?against.withoutIdentity:against.withoutEither) && !(variant?sameProduct?.missingBoth:sameProduct?.missingSku);
   }
-  return Boolean(variant && against.withoutProduct===0 && !sameProduct?.missingVariant);
+  if (variant) return !(keys.length?against.withoutProductOrMetadata:against.withoutProduct) && !sameProduct?.missingVariant;
+  return Boolean(keys.length && !against.withoutMetadata);
 }
 
 function conflictingVariants(a: ManagementCard,b: ManagementCard) {
   return (["productId","condition","printing","language"] as const).some(field=>
-    a[field] && b[field] && normalized(a[field])!==normalized(b[field]));
+    a[field] && b[field] && matchLabel(a[field])!==matchLabel(b[field]));
 }
 
 function dailyMarket(prices: DailyPrices, productId: string, printing: string) {
@@ -400,27 +478,37 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
     const sortQuantity=right?.quantity??(status==="Missing from SortSwift" && !right?0:null);
     const pricesAvailable=status!=="Unable to Verify" || !left?.conflict;
     const variantPrice=listingKnown && pricesAvailable && left?.skuMarketPrice ? left.marketPrice : null;
-    const fallback=pricesAvailable?dailyMarket(daily,productId,printing):null;
-    const exportPrice=listingKnown && pricesAvailable ? left?.marketPrice??null : null;
-    const marketPrice=variantPrice??fallback??exportPrice;
-    const priceSource=variantPrice!==null?"TCGplayer export · SKU":fallback!==null?"TCGCSV daily · Product":exportPrice!==null?"TCGplayer export · Product":null;
+    const marketplace=Boolean(seller?.marketplaceSellerKey && left);
+    const fallback=pricesAvailable && !marketplace ? dailyMarket(daily,productId,printing):null;
+    const sourcePrice=listingKnown && pricesAvailable ? left?.marketPrice??null : null;
+    const marketPrice=variantPrice??fallback??sourcePrice;
+    const priceSource=variantPrice!==null?"TCGplayer export · SKU":fallback!==null?"TCGCSV daily · Product"
+      :sourcePrice===null?null:marketplace?"TCGplayer marketplace · Product":"TCGplayer export · Product";
     const listPrice=listingKnown?left?.listPrice??null:null;
     const priceDifference=listPrice!==null && marketPrice!==null?listPrice-marketPrice:null;
+    const sortPrice=counterpart?.listPrice??null;
+    const sortPriceDifference=matched && sellerMatches && listPrice!==null && sortPrice!==null?listPrice-sortPrice:null;
     const metadata=productId?catalog[productId]:undefined;
     const name=left?.name || counterpart?.name || metadata?.name || "";
     const number=left?.number || counterpart?.number || metadata?.number || "";
     const set=left?.set || counterpart?.set || "";
+    const setCode=left?.setCode || counterpart?.setCode || "";
+    const rarity=left?.rarity || counterpart?.rarity || "";
     const condition=left?.condition || counterpart?.condition || "";
     const language=left?.language || counterpart?.language || "";
     const skuId=left?.skuId || counterpart?.skuId || "";
+    const listingId=left?.listingId??"";
     results.push({
       key:(left?"seller:":"sortswift:")+(left?.key??right?.key),
       image:left?.image || counterpart?.image || metadata?.image || (productId?"https://tcgplayer-cdn.tcgplayer.com/product/"+productId+"_200w.jpg":""),
-      name,number,set,condition,printing,language,skuId,productId,
+      name,number,set,setCode,rarity,condition,printing,language,skuId,productId,listingId,
       tcgQuantity,sortQuantity,quantityDifference:tcgQuantity!==null && sortQuantity!==null
         && status!=="Unable to Verify" ? sortQuantity-tcgQuantity:null,
       listPrice,marketPrice,priceSource,priceDifference,pricePercent:priceDifference!==null && marketPrice ? priceDifference/marketPrice*100:null,status,
-      searchText:[name,number,set,condition,printing,language,skuId,productId].join(" ").toLowerCase(),
+      shippingPrice:left?.shippingPrice??null,sortPrice,sortPriceDifference,
+      listingValue:listingKnown && listPrice!==null && tcgQuantity!==null?listPrice*tcgQuantity:null,
+      marketValue:listingKnown && marketPrice!==null && tcgQuantity!==null?marketPrice*tcgQuantity:null,
+      searchText:[name,number,set,setCode,rarity,condition,printing,language,skuId,productId,listingId].join(" ").toLowerCase(),
     });
   }
 
@@ -442,16 +530,34 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
     add(left,right,status);
   }
 
+  const listedMetadata=byMetadata(listed), ownedMetadata=byMetadata(owned);
   if (sellerMatches) {
+    const listedBySku=byIdentity(listed,card=>card.skuId);
     const ownedBySku=byIdentity(owned,card=>card.skuId);
     for (const left of listed) {
       const exact=left.skuId?ownedBySku.get(left.skuId):undefined;
-      if (exact?.length===1 && remainingOwned.has(exact[0])) pair(left,exact[0]);
+      if (exact?.length===1 && listedBySku.get(left.skuId)?.length===1) pair(left,exact[0]);
     }
     const leftVariants=byIdentity([...remainingListed],variantKey),rightVariants=byIdentity([...remainingOwned],variantKey);
     for (const [key,left] of leftVariants) {
       const right=rightVariants.get(key);
       if (left.length===1 && right?.length===1 && (!left[0].skuId || !right[0].skuId)) pair(left[0],right[0]);
+    }
+    function metadataMatch(card: ManagementCard, index: ReturnType<typeof byMetadata>) {
+      const candidates=new Set<ManagementCard>();
+      for (const key of metadataKeys(card)) {
+        const matches=index.get(key)?.cards;
+        if (!matches) continue;
+        if (matches.length!==1) return null;
+        const [other]=matches;
+        if ((!card.productId || !other.productId) && (!card.skuId || !other.skuId)
+          && !conflictingVariants(card,other)) candidates.add(other);
+      }
+      return candidates.size===1?[...candidates][0]:null;
+    }
+    for (const left of remainingListed) {
+      const right=metadataMatch(left,ownedMetadata);
+      if (right && remainingOwned.has(right) && metadataMatch(right,listedMetadata)===left) pair(left,right);
     }
   }
 
@@ -459,21 +565,22 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
   const ownedCoverage=indexedCoverage([...remainingOwned,...conflictedOwned]);
   for (const left of remainingListed) {
     const status=left.conflict || left.quantity===null || !sellerMatches ? "Unable to Verify"
-      : !left.skuId && !variantKey(left) ? "Unmatched Product"
-      : ownedComplete && distinguishable(left,ownedCoverage) ? "Missing from SortSwift" : "Unable to Verify";
+      : !left.skuId && !variantKey(left) && !metadataKeys(left).length ? "Unmatched Product"
+      : ownedComplete && distinguishable(left,ownedCoverage,ownedMetadata) ? "Missing from SortSwift" : "Unable to Verify";
     add(left,null,status);
   }
   for (const right of remainingOwned) {
     const status=right.conflict || right.quantity===null ? "Unable to Verify"
-      : !right.skuId && !variantKey(right) ? "Unmatched Product"
-      : sellerComplete && distinguishable(right,listedCoverage) ? "Missing from TCGplayer" : "Unable to Verify";
+      : !right.skuId && !variantKey(right) && (!seller || !metadataKeys(right).length) ? "Unmatched Product"
+      : sellerComplete && distinguishable(right,listedCoverage,listedMetadata) ? "Missing from TCGplayer" : "Unable to Verify";
     add(null,right,status);
   }
   return results;
 }
 
 export function managementTotals(rows: ManagementRow[]) {
-  const totals={listings:0,tcgQuantity:0,sortQuantity:0,listedValue:null as number|null,marketValue:null as number|null,
+  const products=new Set<string>();
+  const totals={products:0,listings:0,tcgQuantity:0,sortQuantity:0,listedValue:null as number|null,marketValue:null as number|null,
     difference:null as number|null,above:0,below:0,discrepancies:0,missingTcg:0,missingSort:0,unverified:0};
   for (const row of rows) {
     const quantity=row.tcgQuantity??0;
@@ -481,16 +588,17 @@ export function managementTotals(rows: ManagementRow[]) {
     totals.tcgQuantity+=quantity;
     totals.sortQuantity+=row.sortQuantity??0;
     if (quantity>0) {
-      if (row.listPrice!==null) totals.listedValue=(totals.listedValue??0)+quantity*row.listPrice;
-      if (row.marketPrice!==null) totals.marketValue=(totals.marketValue??0)+quantity*row.marketPrice;
+      if (row.productId) products.add(row.productId);
+      if (row.listingValue!==null) totals.listedValue=(totals.listedValue??0)+row.listingValue;
+      if (row.marketValue!==null) totals.marketValue=(totals.marketValue??0)+row.marketValue;
       if (row.priceDifference!==null) totals.difference=(totals.difference??0)+quantity*row.priceDifference;
-      if ((row.priceDifference??0)>0) totals.above+=quantity;
-      if ((row.priceDifference??0)<0) totals.below+=quantity;
+      if ((row.priceDifference??0)>0) totals.above++;
+      if ((row.priceDifference??0)<0) totals.below++;
     }
     if (["Quantity Mismatch","Missing from TCGplayer","Missing from SortSwift"].includes(row.status)) totals.discrepancies++;
     if (row.status==="Missing from TCGplayer") totals.missingTcg++;
     if (row.status==="Missing from SortSwift") totals.missingSort++;
     if (row.status==="Unmatched Product" || row.status==="Unable to Verify") totals.unverified++;
   }
-  return totals;
+  return {...totals,products:products.size};
 }
