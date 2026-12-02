@@ -38,6 +38,7 @@ export type ParsedManagementInventory = {
 export type ManagementInventory = ParsedManagementInventory & FileInfo & {
   complete: boolean;
   file?: Blob;
+  csvRevision?: string;
   seller?: SellerIdentity;
   marketplaceSellerKey?: string;
 };

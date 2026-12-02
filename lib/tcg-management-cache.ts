@@ -99,14 +99,20 @@ export async function saveMarketplaceSnapshot(scope: string, snapshot: Managemen
 export async function saveManagementImports(scope: string, input: Imports) {
   return transact("readwrite",(store,tx)=>{
     const patch: Partial<ManagementWorkspace>={};
+    const currentOwned=input.owned?store.get([scope,"owned"]):null;
     const currentIssues=store.get([scope,"issues"]);
     currentIssues.onsuccess=()=>{
       try {
         const issues: Issues={...currentIssues.result};
         if (input.owned) {
-          patch.owned=input.owned;
-          delete issues.owned;
-          store.put(input.owned,[scope,"owned"]);
+          const previous=currentOwned?.result as ManagementInventory|undefined;
+          if (previous?.csvRevision && previous.importedAt>input.owned.importedAt) {
+            patch.owned=previous;
+          } else {
+            patch.owned=input.owned;
+            delete issues.owned;
+            store.put(input.owned,[scope,"owned"]);
+          }
         }
         if (input.prices) delete issues.market;
         patch.issues=issues;

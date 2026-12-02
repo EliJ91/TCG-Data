@@ -50,6 +50,13 @@
       "when": 1795632018062,
       "tag": "0006_sales_failures",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796188470934,
+      "tag": "0007_sortswift_csv",
+      "breakpoints": true
     }
   ]
 }

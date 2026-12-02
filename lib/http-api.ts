@@ -26,6 +26,7 @@ import {
 } from "./market";
 import { syncAccount, accountDetails } from "./credits";
 import { tournamentSource } from "./tournament-source";
+import { readSortSwiftCsv, saveSortSwiftCsv } from "./sortswift-csv-store";
 export async function handleApi(request:Request,owner:string,path:string,allowedOrigin?:string){
   try {
     if (!owner) throw new AppError("Sign in to access your inventory.",401);
@@ -34,6 +35,7 @@ export async function handleApi(request:Request,owner:string,path:string,allowed
       const origin = request.headers.get("origin");
       if (origin && origin !== (allowedOrigin ?? url.origin))
         throw new AppError("This request came from another website.", 403);
+      if (path === "management/sortswift") return await saveSortSwiftCsv(owner,request);
       const body = (await request.json()) as any;
       if (path === "preferences")
         return Response.json(await savePreferences(owner, body));
@@ -67,6 +69,7 @@ export async function handleApi(request:Request,owner:string,path:string,allowed
         return Response.json(await cancelRefresh(owner, body.id));
       if (path === "export") return exportInventory(owner, body);
     } else {
+      if (path === "management/sortswift") return await readSortSwiftCsv(owner,url.searchParams.get("revision"));
       if (path.startsWith("tournament-source/"))
         return await tournamentSource(path.slice("tournament-source/".length),url.searchParams);
       if (path === "sync/meta") return Response.json(await syncMetadata(owner,url.searchParams.get("version")));

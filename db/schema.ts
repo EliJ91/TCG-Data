@@ -176,3 +176,9 @@ export const resourceWindows = sqliteTable("resource_windows", {
   window: integer("window").notNull(),
   used: integer("used").notNull(),
 }, (t) => [primaryKey({ columns: [t.owner, t.action] })]);
+
+export const sortSwiftCsvParts = sqliteTable("sortswift_csv_parts", {
+  owner: text("owner").notNull(),
+  part: integer("part").notNull(),
+  data: text("data").notNull(),
+}, (t) => [primaryKey({ columns: [t.owner, t.part] })]);
