@@ -1,4 +1,4 @@
-import { configuredMarketplaceSellerKey, defaultSeller, mergeDailyPrices, type Catalog, type CatalogCard, type DailyPrice, type ManagementInventory,
+import { defaultSeller, mergeDailyPrices, type Catalog, type CatalogCard, type DailyPrice, type ManagementInventory,
   type MarketSnapshot, type Seller } from "./tcg-management";
 import { defaultManagementView, restoreManagementView, type ManagementView } from "./tcg-management-view";
 
@@ -71,49 +71,30 @@ export async function flagManagementIssue(scope: string, keys: ManagementSource[
   });
 }
 
-type Imports = {owned?: ManagementInventory;
-  prices?: {entries: DailyPrice[]; filenames: string[]; importedAt: number}; catalog?: CatalogCard[]};
+type Imports = {prices?: {entries: DailyPrice[]; filenames: string[]; importedAt: number}; catalog?: CatalogCard[]};
 
-export async function saveMarketplaceSnapshot(scope: string, snapshot: ManagementInventory, startedAt: number) {
-  if (!snapshot.complete || !snapshot.marketplaceSellerKey) throw Error("Only complete storefront inventory can be saved.");
+export async function removeLegacyManagementCopies(scope: string, sources: ("owned"|"listed")[]) {
   return transact("readwrite",store=>{
-    const settings=store.get([scope,"seller"]);
-    const oldSnapshot=store.get([scope,"listed"]);
     const currentIssues=store.get([scope,"issues"]);
-    let patch: Pick<ManagementWorkspace,"listed"|"issues"> | null=null;
     currentIssues.onsuccess=()=>{
-      const seller=(settings.result??defaultSeller) as Seller;
-      const previous=oldSnapshot.result as ManagementInventory|undefined;
-      if (snapshot.marketplaceSellerKey!==configuredMarketplaceSellerKey(seller) ||
-          (previous && previous.importedAt>startedAt)) return;
       const issues: Issues={...currentIssues.result};
-      delete issues.listed;
-      patch={listed:snapshot,issues};
-      store.put(snapshot,[scope,"listed"]);
+      for (const source of sources) {
+        store.delete([scope,source]);
+        delete issues[source];
+      }
       store.put(issues,[scope,"issues"]);
     };
-    return ()=>patch;
+    return ()=>undefined;
   });
 }
 
 export async function saveManagementImports(scope: string, input: Imports) {
   return transact("readwrite",(store,tx)=>{
     const patch: Partial<ManagementWorkspace>={};
-    const currentOwned=input.owned?store.get([scope,"owned"]):null;
     const currentIssues=store.get([scope,"issues"]);
     currentIssues.onsuccess=()=>{
       try {
         const issues: Issues={...currentIssues.result};
-        if (input.owned) {
-          const previous=currentOwned?.result as ManagementInventory|undefined;
-          if (previous?.csvRevision && previous.importedAt>input.owned.importedAt) {
-            patch.owned=previous;
-          } else {
-            patch.owned=input.owned;
-            delete issues.owned;
-            store.put(input.owned,[scope,"owned"]);
-          }
-        }
         if (input.prices) delete issues.market;
         patch.issues=issues;
         store.put(issues,[scope,"issues"]);

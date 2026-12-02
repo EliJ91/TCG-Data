@@ -11,7 +11,7 @@ import {
 } from "../lib/tcg-management";
 import {
   emptyManagementWorkspace, flagManagementIssue, readManagementWorkspace, saveManagementImports, saveManagementPreference,
-  saveMarketplaceSnapshot,
+  removeLegacyManagementCopies,
   type ManagementSource, type ManagementWorkspace,
 } from "../lib/tcg-management-cache";
 import {
@@ -20,7 +20,7 @@ import {
 } from "../lib/tcg-management-view";
 import { refreshMarketplaceInventory } from "../lib/tcg-marketplace";
 import { marketplaceAuthorizedSellerKey } from "../lib/tcg-marketplace-page";
-import { restoreSortSwiftCsv, uploadSortSwiftCsv } from "../lib/sortswift-csv-client";
+import { restoreSortSwiftCsv, restoreStorefrontSnapshot, uploadSortSwiftCsv, uploadStorefrontSnapshot } from "../lib/tcg-management-account";
 import { maxSortSwiftCsvBytes } from "../lib/sortswift-csv";
 import CardImagePreview, { type CardImage } from "./CardImagePreview";
 import CardNameLink from "./CardNameLink";
@@ -113,7 +113,6 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   const [dialogError,setDialogError]=useState("");
   const [status,setStatus]=useState("");
   const [storageError,setStorageError]=useState("");
-  const [syncingCsv,setSyncingCsv]=useState(true);
   const [syncWarning,setSyncWarning]=useState("");
   const writing=useRef(false);
   const refreshController=useRef<AbortController|null>(null);
@@ -125,28 +124,48 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
     const controller=new AbortController();
     const {signal}=controller;
     const restore=async ()=>{
-      const saved=await (key?readManagementWorkspace(key):Promise.reject(Error("Sign in to open your TCG Management workspace.")));
+      if (!key) throw Error("Sign in to open your TCG Management workspace.");
+      const warnings: string[]=[];
+      const saved=await readManagementWorkspace(key).catch(()=>{
+        warnings.push("This browser could not load your local preferences.");
+        return emptyManagementWorkspace;
+      });
       signal.throwIfAborted();
-      setWorkspace(saved);
-      setLoaded(true);
-      try {
-        const owned=await restoreSortSwiftCsv(saved.owned,signal);
-        if (!key || !owned || signal.aborted) return;
-        const cached=await saveManagementImports(key,{owned}).catch(()=>null);
-        if (signal.aborted) return;
-        setWorkspace(current=>({...current,...(cached??{owned})}));
-        if (!cached) setSyncWarning("Your account CSV loaded. This browser could not keep an offline copy.");
-      } catch (problem) {
-        if (!signal.aborted) setSyncWarning("Could not sync the SortSwift CSV. "+message(problem));
+      const [inventory,csv]=await Promise.allSettled([
+        restoreStorefrontSnapshot(saved.listed,signal),restoreSortSwiftCsv(saved.owned,signal),
+      ]);
+      signal.throwIfAborted();
+      const next={...saved,issues:{...saved.issues}};
+      const migrated: ("listed"|"owned")[]=[];
+      if (inventory.status==="fulfilled") {
+        next.listed=inventory.value??saved.listed;
+        if (inventory.value) {
+          delete next.issues.listed;
+          if (saved.listed) migrated.push("listed");
+        }
+      } else {
+        warnings.push("Could not load the account’s TCGplayer inventory. "+message(inventory.reason));
       }
+      if (csv.status==="fulfilled") {
+        next.owned=csv.value??saved.owned;
+        if (csv.value) {
+          delete next.issues.owned;
+          if (saved.owned) migrated.push("owned");
+        }
+      } else {
+        warnings.push("Could not load the account’s SortSwift CSV. "+message(csv.reason));
+      }
+      if (migrated.length) await removeLegacyManagementCopies(key,migrated).catch(()=>{
+        warnings.push("The account files loaded. This browser could not remove its older copies.");
+      });
+      if (signal.aborted) return;
+      setWorkspace(next);
+      setSyncWarning(warnings.join(" "));
     };
     void restore().catch(()=>{
       if (!signal.aborted) setStorageError(key?"This browser could not open the saved TCG Management workspace.":"Sign in to open your TCG Management workspace.");
     }).finally(()=>{
-      if (!signal.aborted) {
-        setLoaded(true);
-        setSyncingCsv(false);
-      }
+      if (!signal.aborted) setLoaded(true);
     });
     return ()=>{
       controller.abort();
@@ -193,7 +212,6 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
     const key=scope();
     if (!key) {setError("Sign in before refreshing inventory.");return;}
     const controller=new AbortController();
-    const startedAt=Date.now();
     refreshController.current=controller;
     writing.current=true;
     setError("");
@@ -208,9 +226,10 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
         },
       });
       controller.signal.throwIfAborted();
-      const saved=await saveMarketplaceSnapshot(key,listed,startedAt);
-      if (!saved) throw Error("Seller settings or inventory changed in another tab. Refresh again with the current settings.");
-      setWorkspace(current=>({...current,...saved}));
+      setProgress({text:"Saving TCGplayer inventory to your account…",completed:1,total:1});
+      const saved=await uploadStorefrontSnapshot(listed,workspace.listed?.storefrontRevision??null,{signal:controller.signal});
+      if (!saved) throw Error("The TCGplayer inventory could not be saved.");
+      setWorkspace(current=>({...current,listed:saved,issues:{...current.issues,listed:undefined}}));
       setPage(1);
       setStatus("Refreshed "+formatCount(listed.cards.length)+" listings.");
     } catch (problem) {
@@ -223,7 +242,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   };
 
   const importFiles=async (files: ManagementFiles)=>{
-    if (writing.current || (files.owned && syncingCsv)) return;
+    if (writing.current) return;
     const key=scope();
     if (!key) {setDialogError("Sign in before importing inventory.");return;}
     writing.current=true;
@@ -249,9 +268,11 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
         const stored=await uploadSortSwiftCsv({...parsed,filename,importedAt,file:files.owned,complete:files.ownedComplete},
           workspace.owned?.csvRevision??null);
         if (!stored) throw Error("The SortSwift CSV could not be saved.");
-        patch.owned=stored;
-        setSyncWarning("");
-        completed++;
+        setWorkspace(current=>({...current,owned:stored,issues:{...current.issues,owned:undefined}}));
+        setPage(1);
+        setStatus("SortSwift CSV saved to your account.");
+        setDialog(null);
+        return;
       }
       if (files.market.length) {
         const entries: DailyPrice[]=[], catalog: CatalogCard[]=[];
@@ -268,14 +289,10 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
         if (catalog.length) patch.catalog=catalog;
       }
       setProgress({text:"Saving snapshots in this browser…",completed,total});
-      const saved=await saveManagementImports(key,patch).catch(problem=>{
-        if (!patch.owned) throw problem;
-        setSyncWarning("Your CSV is saved to your account. This browser could not keep an offline copy.");
-        return {owned:patch.owned};
-      });
+      const saved=await saveManagementImports(key,patch);
       setWorkspace(current=>({...current,...saved}));
       setPage(1);
-      setStatus(files.owned?"SortSwift CSV saved to your account.":"Snapshots saved.");
+      setStatus("Snapshots saved.");
       setDialog(null);
     } catch (problem) {
       const warning=(filename?filename+" · ":"")+message(problem);
@@ -329,7 +346,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
         <div className="actions">
           <button className="button primary" disabled={!ready || !marketplaceRefreshAllowed} onClick={()=>void refreshInventory()}><RefreshCw size={16}/> Refresh Inventory</button>
           <button className="button" disabled={!ready} onClick={()=>open("market")}><RefreshCw size={16}/> Refresh Market Prices</button>
-          <button className="button" disabled={!ready || syncingCsv} onClick={()=>open("owned")}><Upload size={16}/> {owned?"Replace SortSwift CSV":"Upload SortSwift CSV"}</button>
+          <button className="button" disabled={!ready} onClick={()=>open("owned")}><Upload size={16}/> {owned?"Replace SortSwift CSV":"Upload SortSwift CSV"}</button>
         </div>
       </div>
       <p className="management-source-note muted">{marketplaceRefreshAllowed
@@ -346,6 +363,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
           {owned && <dd className="management-source-detail">{owned.filename} · {owned.complete?"Complete export":"Partial or unconfirmed export"}{owned.csvRevision?" · Saved to account":""}</dd>}</div>
       </dl>
       {storageError && <p className="banner error" role="alert">{storageError}</p>}
+      {!loaded && <p className="management-source-note muted" role="status">Loading your saved account data…</p>}
       {syncWarning && <p className="banner notice" role="status">{syncWarning}</p>}
       {error && <p className="banner error" role="alert">{error}</p>}
       {status && <p className="banner notice" role="status">{status}</p>}

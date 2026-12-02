@@ -26,7 +26,7 @@ import {
 } from "./market";
 import { syncAccount, accountDetails } from "./credits";
 import { tournamentSource } from "./tournament-source";
-import { readSortSwiftCsv, saveSortSwiftCsv } from "./sortswift-csv-store";
+import { readManagementFile, saveManagementFile } from "./tcg-management-account-store";
 import { relayMarketplacePage } from "./tcg-marketplace-relay";
 import { marketplacePagePath } from "./tcg-marketplace-page";
 export async function handleApi(request:Request,owner:string,path:string,allowedOrigin?:string,marketplacePermitted=false){
@@ -42,7 +42,8 @@ export async function handleApi(request:Request,owner:string,path:string,allowed
       const origin = request.headers.get("origin");
       if (origin && origin !== (allowedOrigin ?? url.origin))
         throw new AppError("This request came from another website.", 403);
-      if (path === "management/sortswift") return await saveSortSwiftCsv(owner,request);
+      if (path === "management/sortswift") return await saveManagementFile(owner,"sortswift",request);
+      if (path === "management/storefront") return await saveManagementFile(owner,"storefront",request);
       const body = (await request.json()) as any;
       if (path === "preferences")
         return Response.json(await savePreferences(owner, body));
@@ -76,7 +77,8 @@ export async function handleApi(request:Request,owner:string,path:string,allowed
         return Response.json(await cancelRefresh(owner, body.id));
       if (path === "export") return exportInventory(owner, body);
     } else {
-      if (path === "management/sortswift") return await readSortSwiftCsv(owner,url.searchParams.get("revision"));
+      if (path === "management/sortswift") return await readManagementFile(owner,"sortswift",url.searchParams.get("revision"));
+      if (path === "management/storefront") return await readManagementFile(owner,"storefront",url.searchParams.get("revision"));
       if (path.startsWith("tournament-source/"))
         return await tournamentSource(path.slice("tournament-source/".length),url.searchParams);
       if (path === "sync/meta") return Response.json(await syncMetadata(owner,url.searchParams.get("version")));

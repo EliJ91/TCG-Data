@@ -1,7 +1,7 @@
 import {env} from "cloudflare:workers";
 import {handleApi} from "../lib/http-api";
 import {marketplacePagePath} from "../lib/tcg-marketplace-page";
-import {schema,refreshReadSchema,inventorySyncSchema,salesFailureSchema,sortSwiftCsvSchema} from "./generated/schema";
+import {schema,refreshReadSchema,inventorySyncSchema,salesFailureSchema,sortSwiftCsvSchema,storefrontSchema} from "./generated/schema";
 import {allowedOrigin,authenticatedOwner,challengeFor,oauthCookie,randomCode,readOauthCookie,sign,verify} from "./auth";
 let schemaReady=false;
 async function ensureSchema(){
@@ -10,15 +10,16 @@ async function ensureSchema(){
  if(!db)throw new Error("Database binding is missing.");
  // Cache only completed state. Pending D1 work belongs to the current request
  // and must never be shared with a later request if this one ends early.
- const existing=await db.prepare("SELECT name FROM sqlite_master WHERE name IN ('auth_codes','refresh_owner_started','resource_windows','sales_failures_owner_run','sortswift_csv_parts') ORDER BY name DESC LIMIT 1").first<{name:string}>();
- if(existing?.name!=="sortswift_csv_parts"){
+ const existing=await db.prepare("SELECT name FROM sqlite_master WHERE name IN ('auth_codes','refresh_owner_started','resource_windows','sales_failures_owner_run','sortswift_csv_parts','tcg_marketplace_parts') ORDER BY name DESC LIMIT 1").first<{name:string}>();
+ if(existing?.name!=="tcg_marketplace_parts"){
   // Initialize new databases or upgrade existing ones atomically. The final
   // index marks completion. IF NOT EXISTS handles concurrent cold starts.
   const pending = !existing ? schema
-    : existing.name === "auth_codes" ? [...refreshReadSchema,...inventorySyncSchema,...salesFailureSchema,...sortSwiftCsvSchema]
-    : existing.name === "refresh_owner_started" ? [...inventorySyncSchema,...salesFailureSchema,...sortSwiftCsvSchema]
-    : existing.name === "resource_windows" ? [...salesFailureSchema,...sortSwiftCsvSchema]
-    : sortSwiftCsvSchema;
+    : existing.name === "auth_codes" ? [...refreshReadSchema,...inventorySyncSchema,...salesFailureSchema,...sortSwiftCsvSchema,...storefrontSchema]
+    : existing.name === "refresh_owner_started" ? [...inventorySyncSchema,...salesFailureSchema,...sortSwiftCsvSchema,...storefrontSchema]
+    : existing.name === "resource_windows" ? [...salesFailureSchema,...sortSwiftCsvSchema,...storefrontSchema]
+    : existing.name === "sales_failures_owner_run" ? [...sortSwiftCsvSchema,...storefrontSchema]
+    : storefrontSchema;
   await db.batch(pending.map(sql=>db.prepare(sql.replace(/^CREATE (TABLE|(?:UNIQUE )?INDEX) (?!IF NOT EXISTS )/i,"CREATE $1 IF NOT EXISTS "))));
  }
  schemaReady=true;

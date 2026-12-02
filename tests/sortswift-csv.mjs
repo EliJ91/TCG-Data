@@ -16,6 +16,7 @@ const bundle=await build({
 });
 const sql=new DatabaseSync(":memory:");
 sql.exec(readFileSync(new URL("../drizzle/0007_sortswift_csv.sql",import.meta.url),"utf8"));
+sql.exec(readFileSync(new URL("../drizzle/0008_tcg_marketplace_storage.sql",import.meta.url),"utf8"));
 let reads=0, failWrite=false;
 globalThis.sortSwiftStorageTestEnv={DB:{
   prepare(query) {
@@ -91,4 +92,28 @@ test("replaces chunked files atomically and preserves the last shared copy durin
 test("rejects invalid and oversized payloads before saving them",async()=>{
   assert.equal((await save({filename:"bad.csv",complete:false,revision:null,payload:"invalid"})).status,400);
   assert.equal((await save({filename:"large.csv",complete:false,revision:null,payload:"H4sI"+"A".repeat(4*1024*1024)})).status,413);
+});
+
+test("stores the newest TCGplayer snapshot separately from the CSV and rejects a stale replacement",async()=>{
+  const path="management/storefront";
+  const read=(id=owner)=>handleApi(new Request("https://backend.example/api/"+path),id,path,origin);
+  const put=(body,id=owner)=>handleApi(new Request("https://backend.example/api/"+path,{
+    method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body:JSON.stringify(body),
+  }),id,path,origin);
+  const first={filename:"Storefront",complete:true,payload:payload('{"cards":[{"quantity":2}],"importedAt":10}'),revision:null};
+  assert.equal((await read()).status,204);
+  assert.equal((await put(first,"")).status,401);
+  const saved=await put(first);
+  assert.equal(saved.status,200);
+  const revision=(await saved.json()).revision;
+  assert.equal((await read(other)).status,204);
+  reads=0;
+  assert.equal((await (await read()).json()).payload,first.payload);
+  assert.equal(reads,1);
+  const second={...first,payload:payload('{"cards":[],"importedAt":20}'),revision};
+  assert.equal((await put(second)).status,200);
+  assert.equal((await put(first)).status,409);
+  assert.equal((await put(second)).status,409);
+  assert.equal((await (await read()).json()).payload,second.payload);
+  assert.equal((await (await get()).json()).payload,payload(original));
 });

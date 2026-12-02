@@ -182,3 +182,9 @@ export const sortSwiftCsvParts = sqliteTable("sortswift_csv_parts", {
   part: integer("part").notNull(),
   data: text("data").notNull(),
 }, (t) => [primaryKey({ columns: [t.owner, t.part] })]);
+
+export const tcgMarketplaceParts = sqliteTable("tcg_marketplace_parts", {
+  owner: text("owner").notNull(),
+  part: integer("part").notNull(),
+  data: text("data").notNull(),
+}, (t) => [primaryKey({ columns: [t.owner, t.part] })]);
