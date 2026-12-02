@@ -36,7 +36,7 @@ test("downloads only represented sets and reuses their prices for the same publi
   const requests=[];
   const publishedAt=Date.parse("2026-12-01T20:05:31+0000");
   t.mock.method(globalThis,"fetch",async (url,options)=>{
-    assert.equal(options.headers["User-Agent"],"SortSwiftMarket/1.0");
+    assert.equal(options.headers["User-Agent"],"TCGEdge/1.0");
     requests.push(new URL(url).pathname);
     if (url.endsWith("last-updated.txt")) return new Response("2026-12-01T20:05:31+0000");
     return url.includes("/85/")?prices([row(201,2.5)]):prices([row(101,1),row(109,4)]);

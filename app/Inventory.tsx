@@ -1,8 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { apiFetch, appHome, inventoryCacheScope } from "../lib/client-api";
+import { apiFetch, inventoryCacheScope } from "../lib/client-api";
 import {
-  Layers3,
   Upload,
   Download,
   Search,
@@ -54,6 +53,7 @@ import CardImagePreview, { type CardImage } from "./CardImagePreview";
 import { CardSalesDialog } from "./CardSalesDialog";
 import { tcgPlayerCardUrl } from "../lib/tcgplayer-card-link";
 import WorkspaceNav from "./WorkspaceNav";
+import { AppBrand } from "./AppBrand";
 import { readInventoryCache, synchronizeInventory } from "../lib/inventory-cache";
 import { describeInventory, indexInventory, inventoryFacets, localExport, queryLocalInventory, type InventorySnapshot } from "../lib/local-inventory";
 
@@ -870,7 +870,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
         anchor = document.createElement("a");
       anchor.href = url;
       anchor.download = exportAnalysis
-        ? "sortswift-market-analysis.csv"
+        ? "market-velocity-analysis.csv"
         : "tcgplayer-inventory.csv";
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -914,14 +914,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <a className="brand" href={appHome()}>
-          <span className="brand-icon">
-            <Layers3 size={22} />
-          </span>
-          <span className="wordmark">
-            SortSwift <span>Market</span>
-          </span>
-        </a>
+        <AppBrand />
         <div className="topbar-actions">
           <button className="button subtle credit-balance" onClick={()=>{setError("");setModal("account");}} title="View account usage and free credit reset">
             {meta?.usage?.available!==undefined ? Number(meta.usage.available).toLocaleString()+" free credits available" : "Free credits · not connected"}
@@ -948,7 +941,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
         <WorkspaceNav current="inventory" />
         <div className="page-heading">
           <div>
-            <h1>Inventory</h1>
+            <h1>Market Velocity</h1>
           </div>
           {hasInventory && (
             <div className="actions">

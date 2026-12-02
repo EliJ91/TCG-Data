@@ -56,7 +56,7 @@ async function source(path: string, signal: AbortSignal, emptyIfMissing=false) {
   await new Promise(resolve=>setTimeout(resolve,125));
   signal.throwIfAborted();
   const response=await fetch("https://tcgcsv.com/"+path,{
-    headers:{"User-Agent":"SortSwiftMarket/1.0"},redirect:"manual",
+    headers:{"User-Agent":"TCGEdge/1.0"},redirect:"manual",
     signal:AbortSignal.any([signal,AbortSignal.timeout(5_000)]),
   });
   if (emptyIfMissing && response.status===404) return null;

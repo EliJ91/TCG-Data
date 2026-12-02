@@ -1,6 +1,7 @@
 import {lazy,Suspense,useEffect,useState} from "react";
 import {createRoot} from "react-dom/client";
 import Inventory from "../app/Inventory";
+import { AppWordmark } from "../app/AppBrand";
 import "../app/globals.css";
 import {inventoryCacheScope,sessionKey} from "../lib/client-api";
 import {clearInventoryCache} from "../lib/inventory-cache";
@@ -44,6 +45,6 @@ function App(){
   return <Inventory onSignOut={signOut}/>;
  }
  const notice=error||(session==="expired"?"Your session expired. Sign in again to continue.":"");
- return <main className="signin"><div className="signin-card"><div className="wordmark">SortSwift <span>Market</span></div><h1>Your inventory. A clearer next move.</h1><p>Sign in with GitHub to open your private inventory. Your API key stays on the server.</p>{notice&&<p role="alert" className="danger-text">{notice}</p>}{!backend?<p className="muted">The private backend connection is being configured.</p>:<button className="button primary" disabled={busy} onClick={()=>void login()}>{busy?"Connecting…":"Sign in with GitHub"}</button>}<p className="small muted">Access is limited to the site owner. Signing in requests no repository access.</p></div></main>;
+ return <main className="signin"><div className="signin-card"><AppWordmark /><h1>Your inventory. A clearer next move.</h1><p>Sign in with GitHub to open your private inventory. Your API key stays on the server.</p>{notice&&<p role="alert" className="danger-text">{notice}</p>}{!backend?<p className="muted">The private backend connection is being configured.</p>:<button className="button primary" disabled={busy} onClick={()=>void login()}>{busy?"Connecting…":"Sign in with GitHub"}</button>}<p className="small muted">Access is limited to the site owner. Signing in requests no repository access.</p></div></main>;
 }
 createRoot(document.getElementById("root")!).render(<App/>);

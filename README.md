@@ -1,8 +1,10 @@
-# SortSwift Market
+# TCG Edge
 
 React inventory workbench with persistent Cloudflare D1 storage, a GitHub Pages front end, and a dedicated Cloudflare Worker backend. The original Vinext entry remains available during migration. Original CSV values remain separate from retrieved market data. The app supports large imports, updates, replacement, search, filters, configurable columns, sales-date filters and exports.
 
-## API.SH configuration
+## Market Velocity
+
+### API.SH configuration
 
 Configure the backend secret `API_SH_API_KEY`. It is never accepted from or returned to the browser. Existing encrypted TCGAPIs credentials are not reused. No paid data is requested on app load or import.
 
@@ -22,7 +24,7 @@ Imported CDN image links display as 64 × 90 px thumbnails without cropping. Cli
 
 All account preferences are stored in the existing D1 workspace record, including the current search, filters, sales dates, sorting, page size, expanded filters, export options, theme, columns, saved views and remembered Product ID column. Each device loads the database settings after sign-in. Older browser-only views and ID-column preferences migrate once; stale local values never override an existing database preference. Rapid view edits are combined into a single lightweight save, also flushed when the page is hidden. Preference saves replace only the changed fields atomically, so unrelated saves do not erase each other. They do not scan the inventory or call API.SH. Browser theme storage is only a first-paint cache; authentication tokens remain in per-tab session storage.
 
-Only the explicit **Pull Sales History** action starts a lookup after the credit estimate. It retrieves full available history for the inventory, or the explicitly selected rows, independently of the table's date filter. Choose only missing products to add analysis without refreshing saved products, or pull new data for all products in scope. The estimate shows the maximum API.SH credits before confirmation. Failed Product IDs remain available from the inventory page.
+Only the explicit **Pull Sales History** action starts a lookup after the credit estimate. It retrieves full available history for the inventory, or the explicitly selected rows, independently of the table's date filter. Choose only missing products to add analysis without refreshing saved products, or pull new data for all products in scope. The estimate shows the maximum API.SH credits before confirmation. Failed Product IDs remain available in Market Velocity.
 
 The table appends quantities sold, sales coverage and available history dates. It has no generated price, fee, profitability, valuation or listing metrics. Original CSV columns remain intact. Product-only rows combine counts across all returned variants; legacy SKU rows match their exact variant.
 

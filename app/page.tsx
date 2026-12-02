@@ -1,6 +1,7 @@
 import Inventory from "./Inventory";
 import TournamentDemand from "./TournamentDemand";
 import TCGManagement from "./TCGManagement";
+import { AppWordmark } from "./AppBrand";
 import { getChatGPTUser, chatGPTSignInPath } from "./chatgpt-auth";
 export const dynamic = "force-dynamic";
 
@@ -14,9 +15,7 @@ export default async function Home({searchParams}: {searchParams: Promise<{page?
   return (
     <main className="signin">
       <div className="signin-card">
-        <div className="wordmark">
-          SortSwift <span>Market</span>
-        </div>
+        <AppWordmark />
         <h1>Your inventory. A clearer next move.</h1>
         <p>
           Import your SortSwift CSV, research sales, and find the cards worth

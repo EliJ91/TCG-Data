@@ -1,8 +1,8 @@
 "use client";
 
 import {useEffect,useMemo,useRef,useState} from "react";
-import {Columns3,Download,Layers3,RefreshCw,Upload} from "lucide-react";
-import {appHome,inventoryCacheScope} from "../lib/client-api";
+import {Columns3,Download,RefreshCw,Upload} from "lucide-react";
+import {inventoryCacheScope} from "../lib/client-api";
 import {runImportWorker} from "../lib/import-client";
 import {readDemandCsv,readDemandWorkspace,saveDemandAnalysis,saveDemandCsv,saveDemandView,setDemandRowListed} from "../lib/tournament-cache";
 import {
@@ -15,6 +15,7 @@ import { useCellContextMenu } from "./CellContextMenu";
 import { useSavedCardData } from "./CardSalesDialog";
 import { tcgPlayerCardUrl } from "../lib/tcgplayer-card-link";
 import WorkspaceNav from "./WorkspaceNav";
+import { AppBrand } from "./AppBrand";
 
 type ActiveRun = {controller: AbortController; finished?: Promise<void>};
 type CachedCoverage = Awaited<ReturnType<typeof cachedTournamentCoverage>>;
@@ -269,8 +270,7 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
 
   return <div className="app-shell">
     <header className="topbar">
-      <a className="brand" href={appHome()}><span className="brand-icon"><Layers3 size={22}/></span>
-        <span className="wordmark">SortSwift <span>Market</span></span></a>
+      <AppBrand />
       {onSignOut && <button className="button subtle" onClick={onSignOut}>Sign out</button>}
     </header>
     <main className="demand-page">

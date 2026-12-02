@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Columns3, Layers3, RefreshCw, Settings2, Upload } from "lucide-react";
-import { appHome, inventoryCacheScope } from "../lib/client-api";
+import { Columns3, RefreshCw, Settings2, Upload } from "lucide-react";
+import { inventoryCacheScope } from "../lib/client-api";
 import { runImportWorker } from "../lib/import-client";
 import {
   checkSellerIdentity, compareManagement, configuredMarketplaceSellerKey, managementTotals, marketplaceSellerKey,
@@ -32,6 +32,7 @@ import InventoryCell from "./InventoryCell";
 import ManagementImportDialog, { type ImportProgress, type ManagementFiles } from "./ManagementImportDialog";
 import Modal from "./Modal";
 import WorkspaceNav from "./WorkspaceNav";
+import { AppBrand } from "./AppBrand";
 
 const emptyPrices={};
 const pageSizes=[25,50,100];
@@ -305,8 +306,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
 
   return <div className="app-shell">
     <header className="topbar">
-      <a className="brand" href={appHome()}><span className="brand-icon"><Layers3 size={22}/></span>
-        <span className="wordmark">SortSwift <span>Market</span></span></a>
+      <AppBrand />
       <div className="topbar-actions">
         <button type="button" className="button" disabled={!ready} onClick={()=>open("settings")}><Settings2 size={16}/> Settings</button>
         {onSignOut && <button className="button subtle" onClick={onSignOut}>Sign out</button>}

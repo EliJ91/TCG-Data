@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "SortSwift Market",
+  title: "TCG Edge",
   description:
     "A focused inventory workbench for TCGplayer pricing, demand, and listing decisions.",
   icons: {
