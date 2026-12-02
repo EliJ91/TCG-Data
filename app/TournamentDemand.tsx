@@ -11,6 +11,7 @@ import {
 } from "../lib/tournament-demand";
 import {cachedTournamentCoverage,compareCachedTournamentDemand,demandSource,runTournamentDemand,type DemandProgress} from "../lib/tournament-run";
 import ColumnDialog from "./ColumnDialog";
+import { useCellContextMenu } from "./CellContextMenu";
 import WorkspaceNav from "./WorkspaceNav";
 
 type ActiveRun = {controller: AbortController; finished?: Promise<void>};
@@ -50,6 +51,7 @@ function RunProgress({progress,coverage,children}: {progress: DemandProgress;cov
 }
 
 export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()=>void;legacyScope?:string}) {
+  const {showCellMenu,cellMenu}=useCellContextMenu();
   const [analysis,setAnalysis]=useState<DemandAnalysis|null>(null);
   const [csv,setCsv]=useState<DemandCsv|null>(null);
   const [uploading,setUploading]=useState(false);
@@ -341,7 +343,7 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
               <label className="check-label"><input type="checkbox" checked={view.showUnused} onChange={event=>changeView({showUnused:event.target.checked})}/> Show cards with no tournament usage</label>
             </>}
           </div>
-          <div className="table-scroll demand-table"><table>
+          <div className="table-scroll demand-table"><table onContextMenu={showCellMenu}>
             <thead><tr>{visibleColumns.map(({key,label})=>key==="listed"
               ? <th scope="col" key={key} className="demand-list-check">{label}</th>
               : <th scope="col" key={key} aria-sort={view.sort===key ? view.direction==="asc"?"ascending":"descending" : "none"}>
@@ -389,6 +391,7 @@ export default function TournamentDemand({onSignOut,legacyScope}: {onSignOut?:()
         {csv ? "Compare with cached decklists or refresh tournament data to calculate demand." : "Upload a CSV with card names, sets, and collector numbers to get started."}
       </p>}
     </main>
+    {cellMenu}
     {showColumns && <ColumnDialog columns={demandColumnChoices} visibleColumns={view.visibleColumns}
       canHideColumn={key=>key==="listed" || visibleColumns.some(column=>column.key!=="listed" && column.key!==key)}
       onChange={changeColumns}

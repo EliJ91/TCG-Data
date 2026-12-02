@@ -25,6 +25,7 @@ import { restoreSortSwiftCsv, restoreStorefrontSnapshot, uploadSortSwiftCsv, upl
 import { maxSortSwiftCsvBytes } from "../lib/sortswift-csv";
 import CardImagePreview, { type CardImage } from "./CardImagePreview";
 import CardNameLink from "./CardNameLink";
+import { useCellContextMenu } from "./CellContextMenu";
 import ColumnDialog from "./ColumnDialog";
 import InventoryCell from "./InventoryCell";
 import ManagementImportDialog, { type ImportProgress, type ManagementFiles } from "./ManagementImportDialog";
@@ -105,6 +106,7 @@ function SellerSettings({seller,error,onSave,onClose}: {
 export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshAllowed=false}: {
   onSignOut?:()=>void;legacyScope?:string;marketplaceRefreshAllowed?:boolean;
 }) {
+  const {showCellMenu,cellMenu}=useCellContextMenu();
   const [workspace,setWorkspace]=useState<ManagementWorkspace>(emptyManagementWorkspace);
   const [loaded,setLoaded]=useState(false);
   const [page,setPage]=useState(1);
@@ -401,11 +403,12 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             </label>
           </div>
           <div className="table-scroll management-table">
-            <table><thead><tr>{columns.map(({key,label})=><th key={key} scope="col"
+            <table onContextMenu={showCellMenu}><thead><tr>{columns.map(({key,label})=><th key={key} scope="col"
               aria-sort={view.sort===key?(view.descending?"descending":"ascending"):"none"}>
               {key==="image"?label:<button type="button" onClick={()=>changeView({sort:key,descending:view.sort===key?!view.descending:false})}>{label}</button>}
             </th>)}</tr></thead>
-            <tbody>{visible.map(row=><tr key={row.key}>{columns.map(({key})=><td key={key} className={priceColumns.has(key)?"management-money":undefined}>
+            <tbody>{visible.map(row=><tr key={row.key}>{columns.map(({key})=><td key={key} className={priceColumns.has(key)?"management-money":undefined}
+              data-copy-value={key==="image"?row.image||undefined:undefined}>
               <ManagementCell row={row} column={key} openImage={(src,name)=>setImage({src,name})}/>
             </td>)}</tr>)}</tbody></table>
             {!visible.length && <p className="management-empty muted">{rows.length?"No cards match these filters.":"This comparison has no cards in stock."}</p>}
@@ -428,6 +431,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
         ?"Refresh Inventory loads your storefront. Upload a SortSwift CSV to compare it."
         :"You can upload your SortSwift CSV now to prepare for a storefront comparison."}</p>}
     </main>
+    {cellMenu}
     {dialog==="settings" && <SellerSettings seller={seller} error={dialogError} onSave={saveSeller} onClose={()=>setDialog(null)}/>}
     {dialog==="columns" && <ColumnDialog columns={[...managementColumns]} visibleColumns={view.columns}
       onChange={columns=>changeView({columns},false)} onReset={()=>changeView({columns:defaultManagementView.columns},false)}

@@ -46,6 +46,7 @@ import {
 import { csvInfoField, type Mapping } from "../lib/csv";
 import { runImportWorker } from "../lib/import-client";
 import InventoryCell from "./InventoryCell";
+import { useCellContextMenu } from "./CellContextMenu";
 import ColumnDialog from "./ColumnDialog";
 import Modal from "./Modal";
 import InventoryTagEditor from "./InventoryTagEditor";
@@ -259,23 +260,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
     [clearCells, setClearCells] = useState(false),
     [rowMutationBusy, setRowMutationBusy] = useState(false);
   const [editingCell, setEditingCell] = useState<EditableCell|null>(null);
-  const [cellMenu, setCellMenu] = useState<{cell: EditableCell; x: number; y: number}|null>(null);
-  const cellMenuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!cellMenu) return;
-    const close = () => setCellMenu(null);
-    const closeOutside = (event: PointerEvent) => {
-      if (!cellMenuRef.current?.contains(event.target as Node)) close();
-    };
-    document.addEventListener("pointerdown",closeOutside,true);
-    window.addEventListener("scroll",close,true);
-    window.addEventListener("resize",close);
-    return () => {
-      document.removeEventListener("pointerdown",closeOutside,true);
-      window.removeEventListener("scroll",close,true);
-      window.removeEventListener("resize",close);
-    };
-  },[cellMenu]);
+  const {showCellMenu,cellMenu}=useCellContextMenu();
   const [settings, setSettings] = useState<Preferences>(defaults),
     [saving, setSaving] = useState(false);
   const [snapshot, setSnapshot] = useState<InventorySnapshot|null>(null);
@@ -699,7 +684,6 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
   };
   const openCellEditor = (cell: EditableCell|null) => {
     setError("");
-    setCellMenu(null);
     setEditingCell(cell);
     setEditColumn(cell?.column ?? "");
     setEditValue(cell?.value ?? "");
@@ -1370,7 +1354,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
           {hasInventory ? (
             <>
               <div className="table-scroll">
-                <table>
+                <table onContextMenu={showCellMenu}>
                   <thead>
                     <tr>
                       <th className="checkbox-cell">
@@ -1460,15 +1444,12 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
                           <td
                             key={column.key}
                             className={column.kind === "text" ? "" : "numeric"}
-                            onContextMenu={column.key.startsWith("csv:") ? event => {
-                              if (rowMutationsDisabled || !meta?.version) return;
-                              event.preventDefault();
-                              const bounds = event.currentTarget.getBoundingClientRect();
-                              setCellMenu({
-                                cell: {key:row.key,column:column.key.slice(4),value:String(row[column.key] ?? ""),version:meta.version},
-                                x:event.clientX || bounds.left,
-                                y:event.clientY || bounds.top,
-                              });
+                            data-copy-value={column.key.startsWith("csv:") ? String(row[column.key] ?? "") :
+                              column.key==="name" ? row.name : undefined}
+                            onContextMenu={column.key.startsWith("csv:") && !rowMutationsDisabled && meta?.version ? event => {
+                              showCellMenu(event,()=>openCellEditor({
+                                key:row.key,column:column.key.slice(4),value:String(row[column.key] ?? ""),version:meta.version,
+                              }));
                             } : undefined}
                           >
                             {column.key === "name" ? (
@@ -1724,18 +1705,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
           </div>
         </Modal>
       )}
-      {cellMenu && (
-        <div ref={cellMenuRef} className="cell-context-menu" role="menu" aria-label="CSV cell actions"
-          style={{left:`clamp(4px, ${cellMenu.x}px, calc(100vw - 112px))`,
-            top:`clamp(4px, ${cellMenu.y}px, calc(100vh - 48px))`}}
-          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setCellMenu(null); }}
-          onKeyDown={event => { if (event.key === "Escape") setCellMenu(null); }}>
-          <button type="button" role="menuitem" autoFocus onClick={() => openCellEditor(cellMenu.cell)}>
-            <Pencil size={15} />
-            Edit
-          </button>
-        </div>
-      )}
+      {cellMenu}
       {modal === "edit" && (
         <Modal title={editingCell ? "Edit " + editingCell.column : "Edit selected rows"} error={error} onClose={() => { if (!rowMutationBusy) setModal(null); }}>
           <form onSubmit={(event) => { event.preventDefault(); void saveCells(); }}>

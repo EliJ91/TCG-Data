@@ -1097,6 +1097,11 @@ tbody tr:last-child td {
 .cell-context-menu button:focus-visible {
   background: var(--green-soft);
 }
+.cell-copy-error {
+  padding: 3px 8px;
+  color: var(--danger);
+  font-size: 12px;
+}
 :root[data-theme="dark"] .edit-cells textarea {
   border-color: var(--line);
 }
