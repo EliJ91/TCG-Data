@@ -38,9 +38,11 @@ const priceColumns=new Set<ManagementColumn>(["listPrice","marketPrice","priceDi
   "marketValue","shippingPrice","sortPrice","sortPriceDifference"]);
 const percent=new Intl.NumberFormat(undefined,{style:"percent",maximumFractionDigits:1});
 const number=new Intl.NumberFormat(undefined);
+const summaryCurrency=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 const dateFormat=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"});
 const imageColumn={key:"csv:Image",label:"Image",kind:"text"} as const;
 const toMoney=(cents: number | null)=>cents===null?"—":(cents/100).toFixed(2);
+const toSummaryMoney=(cents: number | null)=>cents===null?"—":summaryCurrency.format(cents/100);
 const date=(time: number | null)=>time===null?"—":dateFormat.format(time);
 const message=(problem: unknown)=>problem instanceof Error?problem.message:String(problem);
 const formatCount=(count: number|null)=>count===null?"—":number.format(count);
@@ -349,9 +351,9 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
           <div><dt>Unique listings</dt><dd>{listed?formatCount(totals.listings):"—"}</dd></div>
           <div><dt>Total card quantity</dt><dd>{listed?formatCount(totals.tcgQuantity):"—"}</dd></div>
           <div><dt>SortSwift cards</dt><dd>{owned?formatCount(totals.sortQuantity):"—"}</dd></div>
-          <div><dt>Total listed inventory value</dt><dd>{toMoney(totals.listedValue)}</dd></div>
-          <div><dt>Total market inventory value</dt><dd>{toMoney(totals.marketValue)}</dd></div>
-          <div><dt>Overall price difference</dt><dd>{toMoney(totals.difference)}</dd></div>
+          <div><dt>Total listed inventory value</dt><dd>{toSummaryMoney(totals.listedValue)}</dd></div>
+          <div><dt>Total market inventory value</dt><dd>{toSummaryMoney(totals.marketValue)}</dd></div>
+          <div><dt>Overall price difference</dt><dd>{toSummaryMoney(totals.difference)}</dd></div>
           <div><dt>Listings above market</dt><dd>{formatCount(totals.above)}</dd></div>
           <div><dt>Listings below market</dt><dd>{formatCount(totals.below)}</dd></div>
           <div><dt>Inventory discrepancies</dt><dd>{formatCount(totals.discrepancies)}</dd></div>
