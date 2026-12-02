@@ -1,0 +1,373 @@
+"use client";
+
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { Columns3, Layers3, RefreshCw, Settings2, Upload } from "lucide-react";
+import { appHome, inventoryCacheScope } from "../lib/client-api";
+import { runImportWorker } from "../lib/import-client";
+import {
+  checkSellerIdentity, compareManagement, managementTotals, sellerConfig, sellerSnapshotMatches,
+  type CatalogCard, type DailyPrice, type ManagementInventory, type ManagementRow, type ParsedManagementInventory, type Seller,
+} from "../lib/tcg-management";
+import {
+  emptyManagementWorkspace, flagManagementIssue, readManagementWorkspace, saveManagementImports, saveManagementPreference,
+  type ManagementSource, type ManagementWorkspace,
+} from "../lib/tcg-management-cache";
+import {
+  defaultManagementView, emptyManagementFilters, filterManagementRows, managementColumns, managementFacets, managementFilterValues,
+  type ManagementColumn, type ManagementFilters, type ManagementView,
+} from "../lib/tcg-management-view";
+import CardImagePreview, { type CardImage } from "./CardImagePreview";
+import CardNameLink from "./CardNameLink";
+import ColumnDialog from "./ColumnDialog";
+import InventoryCell from "./InventoryCell";
+import ManagementImportDialog, { type ImportProgress, type ManagementFiles, type ManagementImportMode } from "./ManagementImportDialog";
+import Modal from "./Modal";
+import WorkspaceNav from "./WorkspaceNav";
+
+const emptyPrices={};
+const pageSizes=[25,50,100];
+const filterLabels={set:"Set",condition:"Condition",language:"Language",printing:"Printing"};
+const priceColumns=new Set<ManagementColumn>(["listPrice","marketPrice","priceDifference"]);
+const money=new Intl.NumberFormat(undefined,{style:"currency",currency:"USD"});
+const percent=new Intl.NumberFormat(undefined,{style:"percent",maximumFractionDigits:1});
+const number=new Intl.NumberFormat(undefined);
+const dateFormat=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"});
+const imageColumn={key:"csv:Image",label:"Image",kind:"text"} as const;
+const toMoney=(cents: number | null)=>cents===null?"—":money.format(cents/100);
+const date=(time: number | null)=>time===null?"—":dateFormat.format(time);
+const message=(problem: unknown)=>problem instanceof Error?problem.message:String(problem);
+const formatCount=(count: number|null)=>count===null?"—":number.format(count);
+
+function PriceCell({row,column}: {row: ManagementRow; column: "listPrice"|"marketPrice"|"priceDifference"|"pricePercent"}) {
+  const value=row[column];
+  if (column==="marketPrice") return value===null
+    ? <span className="muted" title="Market price unavailable">—</span>
+    : <>{toMoney(value)}<small className="management-cell-note">{row.priceSource}</small></>;
+  const difference=column==="priceDifference"||column==="pricePercent";
+  const color=value===null?"muted":difference && value<0?"management-below":difference && value>0?"danger-text":undefined;
+  const display=column==="pricePercent"?(value===null?"—":percent.format(value/100)):toMoney(value);
+  return <span className={color}>{display}</span>;
+}
+
+function ManagementCell({row,column,openImage}: {row: ManagementRow; column: ManagementColumn; openImage: (src: string,name: string)=>void}) {
+  if (column==="image") return <InventoryCell value={row.image||null} column={imageColumn} cardName={row.name||"Card"} onOpenImage={openImage}/>;
+  if (column==="name") return <CardNameLink productId={row.productId}>{row.name||"—"}</CardNameLink>;
+  if (column==="marketPrice" || column==="listPrice" || column==="priceDifference" || column==="pricePercent")
+    return <PriceCell row={row} column={column}/>;
+  if (column==="status") return <span className={"management-status "+(row.status==="Matched"?"management-below":row.status.startsWith("Missing")||row.status==="Quantity Mismatch"?"management-discrepancy":"muted")}>{row.status}</span>;
+  const value=row[column];
+  return typeof value==="number"?formatCount(value):value||"—";
+}
+
+function SellerSettings({seller,error,onSave,onClose}: {
+  seller: Seller; error: string; onSave: (name: string, reference: string)=>Promise<void>; onClose: ()=>void;
+}) {
+  const [name,setName]=useState(seller.name);
+  const [reference,setReference]=useState(seller.url||seller.id);
+  const [saving,setSaving]=useState(false);
+  return <Modal title="TCG Management settings" error={error} onClose={()=>{if(!saving)onClose();}}>
+    <form onSubmit={event=>{
+      event.preventDefault();
+      setSaving(true);
+      void onSave(name,reference).finally(()=>setSaving(false));
+    }}>
+      <div className="modal-body management-form">
+        <label>Storefront name<input value={name} maxLength={100} required onChange={event=>setName(event.target.value)}/></label>
+        <label>TCGplayer storefront URL or seller ID
+          <input value={reference} maxLength={2048} onChange={event=>setReference(event.target.value)}/>
+        </label>
+        {seller.id && <p className="muted">Seller ID {seller.id}</p>}
+        <p className="muted">The app checks seller information when the export includes it. You can confirm your storefront on TCGplayer.</p>
+        <a className="text-button" href={seller.url||"https://www.tcgplayer.com/sellers"} target="_blank" rel="noreferrer">
+          {seller.url?"Open configured storefront":"Find a seller on TCGplayer"}
+        </a>
+      </div>
+      <div className="modal-footer">
+        <button type="button" className="button" disabled={saving} onClick={onClose}>Cancel</button>
+        <button type="submit" className="button primary" disabled={saving || !name.trim()}>Save settings</button>
+      </div>
+    </form>
+  </Modal>;
+}
+
+export default function TCGManagement({onSignOut,legacyScope}: {onSignOut?:()=>void;legacyScope?:string}) {
+  const [workspace,setWorkspace]=useState<ManagementWorkspace>(emptyManagementWorkspace);
+  const [loaded,setLoaded]=useState(false);
+  const [page,setPage]=useState(1);
+  const [dialog,setDialog]=useState<ManagementImportMode|"settings"|"columns"|null>(null);
+  const [image,setImage]=useState<CardImage|null>(null);
+  const [progress,setProgress]=useState<ImportProgress|null>(null);
+  const [error,setError]=useState("");
+  const [dialogError,setDialogError]=useState("");
+  const [status,setStatus]=useState("");
+  const [storageError,setStorageError]=useState("");
+  const writing=useRef(false);
+  const viewWriter=useRef<Promise<unknown>>(Promise.resolve());
+  const scope=()=>legacyScope??inventoryCacheScope();
+
+  useEffect(()=>{
+    const key=scope();
+    if (!key) {
+      setStorageError("Sign in to open your TCG Management workspace.");
+      setLoaded(true);
+      return;
+    }
+    let active=true;
+    void readManagementWorkspace(key).then(saved=>{
+      if (active) setWorkspace(saved);
+    }).catch(()=>{
+      if (active) setStorageError("This browser could not open the saved TCG Management workspace.");
+    }).finally(()=>{
+      if (active) setLoaded(true);
+    });
+    return ()=>{active=false;};
+  },[legacyScope]);
+
+  const ready=loaded && !storageError && !progress;
+  const open=(target: typeof dialog)=>{
+    setDialogError("");
+    setError("");
+    setDialog(target);
+  };
+  const changeView=(patch: Partial<ManagementView>, resetPage=true)=>{
+    const next={...workspace.view,...patch};
+    setWorkspace(current=>({...current,view:next}));
+    if (resetPage) setPage(1);
+    const key=scope();
+    if (!key) return;
+    viewWriter.current=viewWriter.current.then(()=>saveManagementPreference(key,"view",next)).catch(()=>{
+      setError("Could not save the table preferences in this browser.");
+    });
+  };
+  const changeFilters=(patch: Partial<ManagementFilters>)=>changeView({filters:{...workspace.view.filters,...patch}});
+
+  const saveSeller=async (name: string, reference: string)=>{
+    setDialogError("");
+    try {
+      const key=scope();
+      if (!key) throw Error("Sign in before saving seller settings.");
+      const seller=sellerConfig(name,reference);
+      await saveManagementPreference(key,"seller",seller);
+      setWorkspace(current=>({...current,seller}));
+      setDialog(null);
+    } catch (problem) { setDialogError(message(problem)); }
+  };
+
+  const importFiles=async (files: ManagementFiles)=>{
+    if (writing.current) return;
+    const key=scope();
+    if (!key) {setDialogError("Sign in before importing inventory.");return;}
+    writing.current=true;
+    const total=Number(!!files.listed)+Number(!!files.owned)+files.market.length;
+    let completed=0;
+    const attempted: ManagementSource[]=[];
+    if (files.listed) attempted.push("listed");
+    if (files.owned) attempted.push("owned");
+    if (files.market.length) attempted.push("market");
+    let filename="";
+    const importedAt=Date.now();
+    const patch: Parameters<typeof saveManagementImports>[1]={};
+    const reading=(file: File)=>{
+      filename=file.name;
+      setProgress({text:"Reading "+file.name+"…",completed,total});
+    };
+    setDialogError("");
+    setStatus("");
+    try {
+      if (files.listed) {
+        reading(files.listed);
+        const parsed=await runImportWorker<ParsedManagementInventory>(await files.listed.text(),"management-seller");
+        checkSellerIdentity(workspace.seller,parsed.identity);
+        patch.listed={...parsed,filename,importedAt,file:files.listed,complete:files.listedComplete,
+          seller:{name:workspace.seller.name,id:workspace.seller.id||parsed.identity.id}};
+        completed++;
+      }
+      if (files.owned) {
+        reading(files.owned);
+        const parsed=await runImportWorker<ParsedManagementInventory>(await files.owned.text(),"management-sortswift");
+        patch.owned={...parsed,filename,importedAt,file:files.owned,complete:files.ownedComplete};
+        completed++;
+      }
+      if (files.market.length) {
+        const entries: DailyPrice[]=[], catalog: CatalogCard[]=[];
+        const filenames: string[]=[];
+        for (const file of files.market) {
+          reading(file);
+          const parsed=await runImportWorker<{prices: DailyPrice[]; catalog: CatalogCard[]}>(await file.text(),"management-prices");
+          for (const price of parsed.prices) entries.push(price);
+          for (const card of parsed.catalog) catalog.push(card);
+          filenames.push(file.name);
+          completed++;
+        }
+        patch.prices={entries,filenames,importedAt};
+        if (catalog.length) patch.catalog=catalog;
+      }
+      setProgress({text:"Saving snapshots in this browser…",completed,total});
+      const saved=await saveManagementImports(key,patch);
+      setWorkspace(current=>({...current,...saved}));
+      setPage(1);
+      setStatus("Snapshots saved.");
+      setDialog(null);
+    } catch (problem) {
+      const warning=(filename?filename+" · ":"")+message(problem);
+      setDialogError(warning+" Your previous snapshots remain available.");
+      const issues=await flagManagementIssue(key,attempted,warning).catch(()=>null);
+      if (issues) setWorkspace(current=>({...current,issues}));
+    } finally {
+      writing.current=false;
+      setProgress(null);
+    }
+  };
+
+  const {seller,listed,owned,market,catalog,view,issues}=workspace;
+  const sellerMatches=Boolean(listed && sellerSnapshotMatches(seller,listed));
+  const sellerFileMatches=sellerMatches && listed ? checkSellerIdentity(seller,listed.identity) : false;
+  const rows=useMemo(()=>compareManagement(
+    listed && issues.listed ? {...listed,complete:false} : listed,
+    owned && issues.owned ? {...owned,complete:false} : owned,
+    market?.prices??emptyPrices,catalog,sellerMatches,
+  ),[listed,owned,market,catalog,sellerMatches,issues.listed,issues.owned]);
+  const totals=useMemo(()=>managementTotals(rows),[rows]);
+  const facets=useMemo(()=>managementFilterValues(rows),[rows]);
+  const deferredView=useDeferredValue(view);
+  const filtered=useMemo(()=>filterManagementRows(rows,deferredView),[rows,deferredView]);
+  const pageCount=Math.max(1,Math.ceil(filtered.length/view.pageSize));
+  const currentPage=Math.min(page,pageCount);
+  const visible=filtered.slice((currentPage-1)*view.pageSize,currentPage*view.pageSize);
+  const columns=view.columns.flatMap(key=>{
+    const column=managementColumns.find(candidate=>candidate.key===key);
+    return column?[column]:[];
+  });
+  const haveData=!!listed||!!owned;
+  const lastSellerPrice=sellerMatches && listed?.cards.some(card=>card.marketPrice!==null)?listed.importedAt:0;
+  const priceTimestamp=Math.max(lastSellerPrice,market?.importedAt??0)||null;
+  const staleSource=(label: string, warning: string | undefined, source: ManagementInventory | object | null)=>
+    warning && source ? <p className="banner notice" role="status">{label} may be outdated. The last import failed. {warning}</p> : null;
+
+  return <div className="app-shell">
+    <header className="topbar">
+      <a className="brand" href={appHome()}><span className="brand-icon"><Layers3 size={22}/></span>
+        <span className="wordmark">SortSwift <span>Market</span></span></a>
+      <div className="topbar-actions">
+        <button type="button" className="button" disabled={!ready} onClick={()=>open("settings")}><Settings2 size={16}/> Settings</button>
+        {onSignOut && <button className="button subtle" onClick={onSignOut}>Sign out</button>}
+      </div>
+    </header>
+    <main className="management-page">
+      <WorkspaceNav current="management"/>
+      <div className="page-heading management-heading">
+        <div><h1>TCG Management</h1><p>{seller.name}</p></div>
+        <div className="actions">
+          <button className="button" disabled={!ready} onClick={()=>open("listed")}><RefreshCw size={16}/> Refresh TCGplayer Inventory</button>
+          <button className="button" disabled={!ready} onClick={()=>open("market")}><RefreshCw size={16}/> Refresh Market Prices</button>
+          <button className="button" disabled={!ready} onClick={()=>open("owned")}><Upload size={16}/> {owned?"Replace SortSwift CSV":"Upload SortSwift CSV"}</button>
+          <button className="button primary" disabled={!ready} onClick={()=>open("all")}><RefreshCw size={16}/> Refresh All</button>
+        </div>
+      </div>
+      <p className="management-source-note muted">Live TCGplayer API access is unavailable. Refresh from Seller Portal exports. TCGCSV provides optional daily product prices.</p>
+      <dl className="management-sources" aria-label="Data sources">
+        <div><dt>TCGplayer inventory refresh</dt><dd>{date(listed?.importedAt??null)}</dd>
+          {listed && <dd className="management-source-detail">{listed.filename} · {listed.complete?"Complete export":"Partial or unconfirmed export"}
+            {sellerFileMatches?" · Seller details match":" · Seller not verified"}</dd>}</div>
+        <div><dt>Market price refresh</dt><dd>{date(priceTimestamp)}</dd>
+          {market && <dd className="management-source-detail">TCGCSV daily · {date(market.importedAt)}</dd>}</div>
+        <div><dt>SortSwift CSV upload</dt><dd>{date(owned?.importedAt??null)}</dd>
+          {owned && <dd className="management-source-detail">{owned.filename} · {owned.complete?"Complete export":"Partial or unconfirmed export"}</dd>}</div>
+        <div><dt>Data API requests</dt><dd>0</dd><dd className="management-source-detail">Local file imports</dd></div>
+      </dl>
+      {storageError && <p className="banner error" role="alert">{storageError}</p>}
+      {error && <p className="banner error" role="alert">{error}</p>}
+      {status && <p className="banner notice" role="status">{status}</p>}
+      {listed && !sellerMatches && <p className="banner notice" role="status">This snapshot belongs to the previous seller configuration. Import the configured seller’s export to verify the comparison.</p>}
+      {staleSource("TCGplayer inventory",issues.listed,listed)}
+      {staleSource("SortSwift inventory",issues.owned,owned)}
+      {staleSource("Daily market prices",issues.market,market)}
+      {((listed?.conflicts??0)+(owned?.conflicts??0)+(listed?.invalidQuantities??0)+(owned?.invalidQuantities??0))>0 &&
+        <p className="banner notice" role="status">Conflicting rows and invalid quantities are marked Unable to Verify. Missing claims are withheld for incomplete exports.</p>}
+      {haveData ? <>
+        <dl className="management-metrics" aria-label="Inventory summary">
+          <div><dt>Unique TCGplayer listings</dt><dd>{listed?formatCount(totals.listings):"—"}</dd></div>
+          <div><dt>TCGplayer cards</dt><dd>{listed?formatCount(totals.tcgQuantity):"—"}</dd></div>
+          <div><dt>SortSwift cards</dt><dd>{owned?formatCount(totals.sortQuantity):"—"}</dd></div>
+          <div><dt>Listed inventory value</dt><dd>{toMoney(totals.listedValue)}</dd></div>
+          <div><dt>Market value of listed stock</dt><dd>{toMoney(totals.marketValue)}</dd></div>
+          <div><dt>Difference on priced stock</dt><dd>{toMoney(totals.difference)}</dd></div>
+          <div><dt>Cards above market</dt><dd>{formatCount(totals.above)}</dd></div>
+          <div><dt>Cards below market</dt><dd>{formatCount(totals.below)}</dd></div>
+          <div><dt>Inventory discrepancies</dt><dd>{formatCount(totals.discrepancies)}</dd></div>
+          <div><dt>Missing from TCGplayer</dt><dd>{formatCount(totals.missingTcg)}</dd></div>
+          <div><dt>Missing from SortSwift</dt><dd>{formatCount(totals.missingSort)}</dd></div>
+          <div><dt>Unable to verify</dt><dd>{formatCount(totals.unverified)}</dd></div>
+        </dl>
+        <section className="inventory-panel" aria-label="Inventory comparison">
+          <div className="management-toolbar">
+            <label className="management-search">Search
+              <input type="search" placeholder="Name, set, SKU or Product ID" value={view.filters.search}
+                onChange={event=>changeFilters({search:event.target.value})}/>
+            </label>
+            <div className="actions">
+              <button type="button" className="button" aria-label="Table columns" aria-haspopup="dialog" onClick={()=>open("columns")}><Columns3 size={16}/> Columns</button>
+              <button type="button" className="button" onClick={()=>changeView({filters:emptyManagementFilters})}>Reset filters</button>
+            </div>
+          </div>
+          <div className="management-filters">
+            {managementFacets.map((field,index)=><label key={field}>{filterLabels[field]}
+              <select value={view.filters[field]} onChange={event=>changeFilters({[field]:event.target.value})}>
+                <option value="">All</option>
+                {view.filters[field] && !facets[index].includes(view.filters[field]) &&
+                  <option value={view.filters[field]}>{view.filters[field]}</option>}
+                {facets[index].map(value=><option key={value}>{value}</option>)}
+              </select></label>)}
+            <fieldset><legend>My price range</legend>
+              <input type="number" min="0" step=".01" placeholder="Min" aria-label="Minimum listing price" value={view.filters.minimum}
+                onChange={event=>changeFilters({minimum:event.target.value})}/>
+              <input type="number" min="0" step=".01" placeholder="Max" aria-label="Maximum listing price" value={view.filters.maximum}
+                onChange={event=>changeFilters({maximum:event.target.value})}/>
+            </fieldset>
+            <label>Market comparison
+              <select value={view.filters.pricePosition} onChange={event=>changeFilters({pricePosition:event.target.value as ManagementFilters["pricePosition"]})}>
+                <option value="">All prices</option><option value="above">Above market</option><option value="below">Below market</option>
+              </select>
+            </label>
+            <label>Inventory status
+              <select value={view.filters.comparison} onChange={event=>changeFilters({comparison:event.target.value as ManagementFilters["comparison"]})}>
+                <option value="">All statuses</option><option value="discrepancies">Inventory discrepancies</option>
+                <option value="missing-tcg">Missing from TCGplayer</option><option value="missing-sort">Missing from SortSwift</option>
+                <option value="unverified">Unable to verify</option>
+              </select>
+            </label>
+          </div>
+          <div className="table-scroll management-table">
+            <table><thead><tr>{columns.map(({key,label})=><th key={key} scope="col"
+              aria-sort={view.sort===key?(view.descending?"descending":"ascending"):"none"}>
+              {key==="image"?label:<button type="button" onClick={()=>changeView({sort:key,descending:view.sort===key?!view.descending:false})}>{label}</button>}
+            </th>)}</tr></thead>
+            <tbody>{visible.map(row=><tr key={row.key}>{columns.map(({key})=><td key={key} className={priceColumns.has(key)?"management-money":undefined}>
+              <ManagementCell row={row} column={key} openImage={(src,name)=>setImage({src,name})}/>
+            </td>)}</tr>)}</tbody></table>
+            {!visible.length && <p className="management-empty muted">{rows.length?"No cards match these filters.":"This comparison has no cards in stock."}</p>}
+          </div>
+          <div className="table-footer">
+            <div aria-live="polite"><strong>{formatCount(filtered.length)}</strong> rows</div>
+            <div className="pagination">
+              <label>Rows <select aria-label="Rows per page" value={view.pageSize} onChange={event=>changeView({pageSize:Number(event.target.value)})}>
+                {pageSizes.map(size=><option key={size}>{size}</option>)}
+              </select></label>
+              <span>{currentPage} / {pageCount}</span>
+              <button className="button small-button" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>Previous</button>
+              <button className="button small-button" disabled={currentPage>=pageCount} onClick={()=>setPage(currentPage+1)}>Next</button>
+            </div>
+          </div>
+        </section>
+        <p className="management-source-note muted">Valuations use TCGplayer quantities and available prices. Missing cards are confirmed only against a complete export.</p>
+      </> : loaded && !storageError && <p className="management-empty muted">Import a TCGplayer Seller Portal export and a SortSwift CSV to compare inventory.</p>}
+    </main>
+    {dialog==="settings" && <SellerSettings seller={seller} error={dialogError} onSave={saveSeller} onClose={()=>setDialog(null)}/>}
+    {dialog==="columns" && <ColumnDialog columns={[...managementColumns]} visibleColumns={view.columns}
+      onChange={columns=>changeView({columns},false)} onReset={()=>changeView({columns:defaultManagementView.columns},false)}
+      onClose={()=>setDialog(null)} onDone={()=>{void viewWriter.current.then(()=>setDialog(null));}}/>}
+    {dialog && dialog!=="settings" && dialog!=="columns" &&
+      <ManagementImportDialog mode={dialog} progress={progress} error={dialogError} onClose={()=>setDialog(null)} onImport={files=>void importFiles(files)}/>}
+    {image && <CardImagePreview image={image} onClose={()=>setImage(null)}/>}
+  </div>;
+}

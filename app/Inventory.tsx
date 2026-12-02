@@ -49,6 +49,7 @@ import InventoryCell from "./InventoryCell";
 import ColumnDialog from "./ColumnDialog";
 import Modal from "./Modal";
 import InventoryTagEditor from "./InventoryTagEditor";
+import CardImagePreview, { type CardImage } from "./CardImagePreview";
 import CardNameLink from "./CardNameLink";
 import WorkspaceNav from "./WorkspaceNav";
 import { readInventoryCache, synchronizeInventory } from "../lib/inventory-cache";
@@ -286,7 +287,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
   const [saveName, setSaveName] = useState("");
   const [card, setCard] = useState<RecordValue | null>(null),
     [cardLoading, setCardLoading] = useState(false);
-  const [imagePreview, setImagePreview] = useState<{src: string; name: string; failed?: boolean}|null>(null);
+  const [imagePreview, setImagePreview] = useState<CardImage|null>(null);
   const [file, setFile] = useState<{
     name: string;
     text: string;
@@ -1629,17 +1630,7 @@ export default function Inventory({onSignOut}:{onSignOut?:()=>void}={}) {
           }}
         />
       </main>
-      {imagePreview && (
-        <Modal title={imagePreview.name} onClose={() => setImagePreview(null)} wide>
-          <div className="modal-body card-image-preview">
-            {imagePreview.failed ? <p role="status">Image unavailable</p> : (
-              <img src={imagePreview.src} alt={imagePreview.name} referrerPolicy="no-referrer"
-                onError={() => setImagePreview(current =>
-                  current?.src === imagePreview.src ? {...current,failed:true} : current)} />
-            )}
-          </div>
-        </Modal>
-      )}
+      {imagePreview && <CardImagePreview image={imagePreview} onClose={()=>setImagePreview(null)}/>}
       {file && (
         <Modal
           error={error}

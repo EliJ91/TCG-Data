@@ -12,7 +12,7 @@ const aliases: Record<string, string[]> = {
   printing: ["printing", "variant", "foiltype", "finish"],
   language: ["language"],
 };
-export function parseCSV(text: string) {
+export function parseCSV(text: string, {allowEmpty=false}: {allowEmpty?: boolean}={}) {
   text = text.replace(/^\uFEFF/, "");
   if (text.includes("\0"))
     throw new Error("Export the file as CSV UTF-8 and try again.");
@@ -59,7 +59,7 @@ export function parseCSV(text: string) {
   if (quoted) throw new Error("The CSV has an unclosed quoted field.");
   row.push(field);
   if (row.some((value) => value.length > 0)) records.push(row);
-  if (records.length < 2)
+  if (records.length < (allowEmpty ? 1 : 2))
     throw new Error("The CSV needs a header and at least one inventory row.");
   const headers = records.shift()!;
   if (

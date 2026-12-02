@@ -1,12 +1,14 @@
 import Inventory from "./Inventory";
 import TournamentDemand from "./TournamentDemand";
+import TCGManagement from "./TCGManagement";
 import { getChatGPTUser, chatGPTSignInPath } from "./chatgpt-auth";
 export const dynamic = "force-dynamic";
 
 export default async function Home({searchParams}: {searchParams: Promise<{page?: string|string[]}>}) {
   const user = await getChatGPTUser();
-  const demand=(await searchParams).page==="tournament-demand";
-  if (user && demand) return <TournamentDemand legacyScope={"chatgpt|"+user.userId}/>;
+  const page=(await searchParams).page;
+  if (user && page==="tournament-demand") return <TournamentDemand legacyScope={"chatgpt|"+user.userId}/>;
+  if (user && page==="tcg-management") return <TCGManagement legacyScope={"chatgpt|"+user.userId}/>;
   if (user) return <Inventory />;
   return (
     <main className="signin">
@@ -21,7 +23,7 @@ export default async function Home({searchParams}: {searchParams: Promise<{page?
         </p>
         <a
           className="button primary"
-          href={chatGPTSignInPath(demand?"/?page=tournament-demand":"/")}
+          href={chatGPTSignInPath(page==="tournament-demand" || page==="tcg-management"?"/?page="+page:"/")}
           target="_top"
         >
           Sign in with ChatGPT

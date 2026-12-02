@@ -1870,3 +1870,104 @@ tbody tr:last-child td {
 :root[data-theme="dark"] .file-meta strong,
 :root[data-theme="dark"] .inventory-meta strong,
 :root[data-theme="dark"] .workspace-footer a {color:var(--muted)}
+
+.management-heading { margin-bottom: 14px; }
+.management-heading .actions { flex-wrap: wrap; justify-content: flex-end; }
+.management-source-note {
+  margin: 12px 0 16px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.management-sources, .management-metrics {
+  display: grid;
+  gap: 1px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--line);
+}
+.management-sources { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 18px; }
+.management-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 18px 0; }
+.management-sources > div, .management-metrics > div {
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--surface);
+}
+.management-sources dt, .management-metrics dt { color: var(--muted); font-size: 12px; }
+.management-sources dd, .management-metrics dd {
+  margin: 4px 0 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.management-metrics dd { font-size: 18px; }
+.management-sources .management-source-detail {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.management-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px 0;
+}
+.management-search { display: grid; gap: 5px; width: min(100%, 330px); font-size: 13px; }
+.management-search input { width: 100%; }
+.management-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+  align-items: end;
+  gap: 10px 12px;
+  padding: 12px 16px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.management-filters label { display: grid; gap: 5px; min-width: 0; font-size: 13px; }
+.management-filters select { width: 100%; }
+.management-filters fieldset {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 6px;
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.management-filters legend { margin-bottom: 5px; font-size: 13px; }
+.management-filters input { width: 100%; }
+.management-table table { min-width: max-content; }
+.management-table td, .management-table th { text-align: left; }
+.management-table td { height: 52px; }
+.management-table tbody tr { cursor: default; }
+.management-table th button { white-space: nowrap; }
+.management-money { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.management-cell-note { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
+.management-below { color: var(--green); }
+.management-discrepancy { color: var(--danger); }
+.management-status { white-space: nowrap; }
+.management-empty { padding: 24px; }
+.management-form { display: grid; gap: 16px; }
+.management-form fieldset {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 12px;
+}
+.management-form legend { padding: 0 4px; font-weight: 600; }
+.management-form p { font-size: 14px; line-height: 1.5; }
+.management-form a { justify-self: start; }
+.management-form input[type="file"] { min-width: 0; padding: 8px; }
+.management-progress progress { width: 100%; }
+@media (max-width: 950px) {
+  .management-heading .actions { justify-content: flex-start; }
+  .management-metrics { grid-template-columns: repeat(3, minmax(0,1fr)); }
+}
+@media (max-width: 650px) {
+  .management-sources, .management-metrics { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .management-toolbar .actions { width: auto; }
+  .management-sources > div, .management-metrics > div { padding: 10px; }
+}
