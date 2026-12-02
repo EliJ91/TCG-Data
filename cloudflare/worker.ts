@@ -1,5 +1,6 @@
 import {env} from "cloudflare:workers";
 import {handleApi} from "../lib/http-api";
+import {marketplacePagePath} from "../lib/tcg-marketplace-page";
 import {schema,refreshReadSchema,inventorySyncSchema,salesFailureSchema,sortSwiftCsvSchema} from "./generated/schema";
 import {allowedOrigin,authenticatedOwner,challengeFor,oauthCookie,randomCode,readOauthCookie,sign,verify} from "./auth";
 let schemaReady=false;
@@ -34,7 +35,9 @@ async function route(request:Request){
  const url=new URL(request.url);
  if(url.pathname==="/health")return Response.json({service:"tcg-data-api",freeOnly:env.FREE_ONLY==="true",databaseConfigured:!!env.DB,apiConfigured:!!env.API_SH_API_KEY,signInConfigured:!!(env.GITHUB_CLIENT_ID&&env.GITHUB_CLIENT_SECRET&&env.SESSION_SECRET)}, {headers:{"Cache-Control":"no-store"}});
  const {frontend,owner,secret}=config();
+ const marketplace=url.pathname===marketplacePagePath;
  if(!allowedOrigin(request.headers.get("Origin"),frontend))return error("This website is not allowed to access the private backend.",403);
+ if(marketplace&&request.headers.get("Origin")!==new URL(frontend).origin)return error("Open TCG Management from the hosted app.",403);
  if(request.method==="OPTIONS")return new Response(null,{status:204});
  if(url.pathname==="/auth/login"&&request.method==="GET"){
   if(!env.GITHUB_CLIENT_ID||!env.GITHUB_CLIENT_SECRET)return error("GitHub sign-in setup is not complete.",503);
@@ -73,6 +76,7 @@ async function route(request:Request){
  if(!["GET","POST"].includes(request.method))return error("Method not allowed.",405);
  const authenticated=await authenticatedOwner(request,secret,owner);
  if(!authenticated)return error("Sign in to access your private inventory.",401);
+ if(marketplace)return handleApi(request,authenticated,url.pathname.slice(5),new URL(frontend).origin,env.TCGPLAYER_MARKETPLACE_PERMITTED==="true");
  await ensureSchema();
  return handleApi(request,authenticated,url.pathname.slice(5),new URL(frontend).origin);
 }
@@ -82,7 +86,7 @@ export default {
   try{response=await route(request);}catch(e){const quota=/quota|limit.*exceeded|exceeded.*limit/i.test(e instanceof Error?e.message:"");response=error(quota?"Cloudflare free-plan capacity was reached. Try again after the daily UTC reset. No paid upgrade was enabled.":e instanceof Error?e.message:"The private backend is unavailable.",503);}
   const headers=new Headers(response.headers),origin=request.headers.get("Origin");
   if(origin&&allowedOrigin(origin,env.FRONTEND_URL??"")){
-   headers.set("Access-Control-Allow-Origin",origin);headers.set("Access-Control-Allow-Methods","GET,POST,OPTIONS");headers.set("Access-Control-Allow-Headers","Authorization,Content-Type");headers.set("Access-Control-Expose-Headers","Content-Disposition, X-Tournament-Delay");headers.set("Vary","Origin");
+   headers.set("Access-Control-Allow-Origin",origin);headers.set("Access-Control-Allow-Methods","GET,POST,OPTIONS");headers.set("Access-Control-Allow-Headers","Authorization,Content-Type");headers.set("Access-Control-Expose-Headers","Content-Disposition, X-Tournament-Delay, Retry-After");headers.set("Vary","Origin");
   }
   headers.set("X-Content-Type-Options","nosniff");headers.set("Referrer-Policy","no-referrer");headers.set("Cache-Control","no-store");
   return new Response(response.body,{status:response.status,statusText:response.statusText,headers});

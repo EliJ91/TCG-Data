@@ -2,17 +2,15 @@ import {
   configuredMarketplaceSellerKey, managementVariant, marketplaceSellerKey, moneyCents, numericTcgId,
   type ManagementCard, type ManagementInventory, type Seller,
 } from "./tcg-management";
-
-const endpoint="https://mp-search-api.tcgplayer.com/v1/search/request?q=&isList=true&mpfev=1953";
-const productLines=["pokemon","pokemon-japan"] as const;
-const pageSize=50;
-const maxRequests=100;
+import { apiFetch } from "./client-api";
+import { marketplacePagePath, marketplaceProductLines as productLines, marketplacePageSize as pageSize,
+  marketplaceMaxPages as maxRequests, type MarketplaceProductLine } from "./tcg-marketplace-page";
 const maxListings=50_000;
 const pageDelayMs=1000;
 const refreshCooldownMs=60_000;
 const refreshCooldownKey="tcg-management-marketplace-retry";
 const marketplaceLock="tcg-management-marketplace-refresh";
-type ProductLine = typeof productLines[number];
+type ProductLine = MarketplaceProductLine;
 export type MarketplaceProgress = {productLine: ProductLine; completed: number; total: number};
 type RefreshOptions = {
   allowed: boolean;
@@ -140,7 +138,7 @@ export async function fetchMarketplaceInventory(seller: Seller, options: Refresh
   const cards=new Map<string,ManagementCard>();
   const fetchedProducts=new Set<string>();
   const deadline=AbortSignal.any([options.signal,AbortSignal.timeout(120_000)]);
-  const request=options.fetchPage??fetch;
+  const request=options.fetchPage??apiFetch;
   const wait=options.waitBetweenPages??(()=>new Promise<void>(resolve=>setTimeout(resolve,pageDelayMs)));
   let requests=0;
   let duplicates=0;
@@ -153,23 +151,19 @@ export async function fetchMarketplaceInventory(seller: Seller, options: Refresh
       deadline.throwIfAborted();
       options.beforeRequest?.();
       requests++;
-      const response=await request(endpoint,{
+      const response=await request(marketplacePagePath,{
         method:"POST",headers:{"Content-Type":"application/json"},credentials:"omit",redirect:"error",
         referrerPolicy:"no-referrer",cache:"no-store",signal:AbortSignal.any([deadline,AbortSignal.timeout(12_000)]),
-        body:JSON.stringify({
-          algorithm:"revenue_synonym_v2",from,size:pageSize,
-          filters:{term:{productLineName:[productLine]},range:{},match:{}},
-          listingSearch:{filters:{term:{sellerStatus:"Live",sellerKey:[sellerKey],channelId:0},
-            range:{quantity:{gte:1}},exclude:{channelExclusion:0}}},
-          context:{shippingCountry:"US"},settings:{useFuzzySearch:true},
-          sort:{field:"product-sorting-name",order:"asc"},
-        }),
+        body:JSON.stringify({sellerKey,productLine,from}),
       });
       const retryAfter=response.headers.get("Retry-After");
       if (response.status===403 || response.status===429 || (!response.ok && retryAfter!==null)) {
         throw new MarketplaceRequestError(response.status,retryAfter);
       }
-      if (!response.ok) throw Error("TCGplayer inventory request failed (HTTP "+response.status+").");
+      if (!response.ok) {
+        const failure=object(await response.json().catch(()=>null));
+        throw Error(text(failure?.error)||"TCGplayer inventory request failed (HTTP "+response.status+").");
+      }
       let payload: unknown;
       try { payload=await response.json(); }
       catch { throw Error("TCGplayer returned an unreadable inventory response."); }

@@ -189,13 +189,12 @@ test("requests separate English and Japanese product lines, paginates, and dedup
   const seen=[],progress=[];
   const inventory=await refresh(responses,{
     fetchPage:async(url,request)=>{
-      assert.equal(new URL(url).hostname,"mp-search-api.tcgplayer.com");
+      assert.equal(url,"/api/management/marketplace-page");
       assert.equal(request.method,"POST");
       assert.equal(request.credentials,"omit");
       const body=JSON.parse(request.body);
-      assert.deepEqual(body.listingSearch.filters.term.sellerKey,[testSeller.marketplaceKey]);
-      assert.equal(body.size,50);
-      seen.push([body.filters.term.productLineName[0],body.from]);
+      assert.equal(body.sellerKey,testSeller.marketplaceKey);
+      seen.push([body.productLine,body.from]);
       return responses.shift()??assert.fail("Unexpected page");
     },
     onProgress:value=>progress.push([value.productLine,value.completed,value.total]),

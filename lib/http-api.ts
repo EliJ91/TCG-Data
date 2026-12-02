@@ -27,10 +27,17 @@ import {
 import { syncAccount, accountDetails } from "./credits";
 import { tournamentSource } from "./tournament-source";
 import { readSortSwiftCsv, saveSortSwiftCsv } from "./sortswift-csv-store";
-export async function handleApi(request:Request,owner:string,path:string,allowedOrigin?:string){
+import { relayMarketplacePage } from "./tcg-marketplace-relay";
+import { marketplacePagePath } from "./tcg-marketplace-page";
+export async function handleApi(request:Request,owner:string,path:string,allowedOrigin?:string,marketplacePermitted=false){
   try {
     if (!owner) throw new AppError("Sign in to access your inventory.",401);
     const url = new URL(request.url);
+    if (path===marketplacePagePath.slice(5)) {
+      if (request.headers.get("Origin")!==(allowedOrigin??url.origin))
+        throw new AppError("Open TCG Management from the hosted app.",403);
+      return await relayMarketplacePage(request,marketplacePermitted);
+    }
     if (request.method === "POST") {
       const origin = request.headers.get("origin");
       if (origin && origin !== (allowedOrigin ?? url.origin))

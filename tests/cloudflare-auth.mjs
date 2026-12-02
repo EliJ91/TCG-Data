@@ -10,7 +10,7 @@ globalThis.authTestEnv={DB:{prepare:prepared,async batch(statements){sql.exec("B
 const stub=code=>"data:text/javascript;base64,"+Buffer.from(code).toString("base64");
 const authUrl=moduleUrl("../cloudflare/auth.ts");
 const auth=await import(authUrl);
-const {default:worker}=await import(moduleUrl("../cloudflare/worker.ts",{"cloudflare:workers":stub("export const env=globalThis.authTestEnv;"),"../lib/http-api":stub("export async function handleApi(request,owner){return Response.json({owner});}"),"./auth":authUrl,"./generated/schema":moduleUrl("../cloudflare/generated/schema.ts")}));
+const {default:worker}=await import(moduleUrl("../cloudflare/worker.ts",{"cloudflare:workers":stub("export const env=globalThis.authTestEnv;"),"../lib/http-api":stub("export async function handleApi(request,owner){return Response.json({owner});}"),"../lib/tcg-marketplace-page":moduleUrl("../lib/tcg-marketplace-page.ts"),"./auth":authUrl,"./generated/schema":moduleUrl("../cloudflare/generated/schema.ts")}));
 const base="https://backend.workers.dev",origin="https://elij91.github.io",realFetch=globalThis.fetch;
 let profileId=59631669;
 globalThis.fetch=async url=>{if(String(url)==="https://github.com/login/oauth/access_token")return Response.json({access_token:"test-github-token"});if(String(url)==="https://api.github.com/user")return Response.json({id:profileId});throw new Error("Unexpected network request");};

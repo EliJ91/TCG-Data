@@ -10,5 +10,6 @@ declare namespace Cloudflare {
     OWNER_GITHUB_ID?: string;
     FRONTEND_URL?: string;
     FREE_ONLY?: string;
+    TCGPLAYER_MARKETPLACE_PERMITTED?: string;
   }
 }

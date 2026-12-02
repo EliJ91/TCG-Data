@@ -9,7 +9,8 @@
   "vars":{
     "FRONTEND_URL":"https://elij91.github.io/TCG-Data/",
     "OWNER_GITHUB_ID":"59631669",
-    "FREE_ONLY":"true"
+    "FREE_ONLY":"true",
+    "TCGPLAYER_MARKETPLACE_PERMITTED":"false"
   },
   "d1_databases":[{
     "binding":"DB",

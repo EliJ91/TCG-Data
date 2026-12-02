@@ -20,6 +20,7 @@ async function loadWorker(DB){
  return (await import(moduleUrl("../cloudflare/worker.ts",{
   "cloudflare:workers":stub("export const env=globalThis.lifecycleTestEnvs.get("+JSON.stringify(id)+");"),
   "../lib/http-api":stub("export async function handleApi(request,owner){return Response.json({owner});}"),
+  "../lib/tcg-marketplace-page":moduleUrl("../lib/tcg-marketplace-page.ts"),
   "./auth":authUrl,"./generated/schema":moduleUrl("../cloudflare/generated/schema.ts"),
  }))).default;
 }
