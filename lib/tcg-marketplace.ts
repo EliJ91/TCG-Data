@@ -74,6 +74,7 @@ function readMarketplacePage(payload: unknown, sellerKey: string, productLine: P
         skuId:numericTcgId(text(listing?.productConditionId)),
         number:text(object(product.customAttributes)?.number),
         set:text(product.setName), setCode:text(product.setCode), rarity:text(product.rarityName),
+        priceCategory:productLine==="pokemon-japan"?85:3, priceGroup:count(product.setId)||undefined,
         ...managementVariant(text(listing?.condition),text(listing?.printing),text(listing?.language)),
         quantity, listPrice:moneyCents(listing?.sellerPrice), shippingPrice:moneyCents(listing?.sellerShippingPrice),
         marketPrice:moneyCents(product.marketPrice)||null, skuMarketPrice:false, image:"",

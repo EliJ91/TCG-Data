@@ -3,34 +3,26 @@
 import { useState } from "react";
 import Modal from "./Modal";
 
-export type ManagementImportMode = "owned"|"market";
 export type ManagementFiles = {
   owned: File | null;
-  market: File[];
   ownedComplete: boolean;
 };
 export type ImportProgress = {text: string; completed: number; total: number};
 
-const titles: Record<ManagementImportMode,string>={
-  owned:"Upload SortSwift CSV",
-  market:"Refresh Market Prices",
-};
-
-export default function ManagementImportDialog({mode,progress,error,onClose,onImport}: {
-  mode: ManagementImportMode;
+export default function ManagementImportDialog({progress,error,onClose,onImport}: {
   progress: ImportProgress | null;
   error: string;
   onClose: ()=>void;
   onImport: (files: ManagementFiles)=>void;
 }) {
-  const [files,setFiles]=useState<ManagementFiles>({owned:null,market:[],ownedComplete:false});
+  const [files,setFiles]=useState<ManagementFiles>({owned:null,ownedComplete:false});
   const patch=(next: Partial<ManagementFiles>)=>setFiles(current=>({...current,...next}));
-  const canImport=!progress && (mode==="owned"?Boolean(files.owned):files.market.length>0);
+  const canImport=!progress && Boolean(files.owned);
 
-  return <Modal title={titles[mode]} error={error} onClose={()=>{if(!progress)onClose();}}>
+  return <Modal title="Upload SortSwift CSV" error={error} onClose={()=>{if(!progress)onClose();}}>
     <form onSubmit={event=>{event.preventDefault();if(canImport)onImport(files);}}>
       <div className="modal-body management-form">
-        {mode==="owned" && <fieldset disabled={!!progress}>
+        <fieldset disabled={!!progress}>
           <legend>SortSwift inventory</legend>
           <label>SortSwift CSV
             <input type="file" accept=".csv,text/csv" required
@@ -40,16 +32,7 @@ export default function ManagementImportDialog({mode,progress,error,onClose,onIm
             <input type="checkbox" checked={files.ownedComplete} onChange={event=>patch({ownedComplete:event.target.checked})}/>
             This file contains the complete SortSwift inventory
           </label>
-        </fieldset>}
-        {mode==="market" && <fieldset disabled={!!progress}>
-          <legend>Daily market prices</legend>
-          <p>Choose <strong>ProductsAndPrices.csv</strong> for each set from TCGCSV, or its prices JSON, to add product prices for rows without a storefront listing.</p>
-          <a className="text-button" href="https://tcgcsv.com/" target="_blank" rel="noreferrer">Open TCGCSV downloads</a>
-          <label>TCGCSV price files
-            <input type="file" accept=".csv,.json,text/csv,application/json" multiple required
-              onChange={event=>patch({market:Array.from(event.currentTarget.files??[])})}/>
-          </label>
-        </fieldset>}
+        </fieldset>
         {progress && <div className="management-progress" role="status">
           <p>{progress.text}</p>
           <progress aria-label="Import progress" value={progress.completed} max={progress.total}/>

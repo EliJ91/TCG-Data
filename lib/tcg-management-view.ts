@@ -5,7 +5,7 @@ export const managementColumns=[
   {key:"image",label:"Card Image"},{key:"name",label:"Card Name"},{key:"number",label:"Card Number"},
   {key:"set",label:"Set"},{key:"rarity",label:"Rarity"},{key:"condition",label:"Condition"},{key:"printing",label:"Printing"},{key:"language",label:"Language"},
   {key:"tcgQuantity",label:"Quantity"},{key:"listPrice",label:"My Price"},{key:"marketPrice",label:"TCGplayer Market Price"},
-  {key:"priceDifference",label:"Price Difference ($)"},{key:"pricePercent",label:"Price Difference (%)"},
+  {key:"priceDifference",label:"Price Difference"},{key:"pricePercent",label:"Price Difference (%)"},
   {key:"sortQuantity",label:"SortSwift Quantity"},{key:"quantityDifference",label:"Quantity Discrepancy"},
   {key:"listingValue",label:"Total Listing Value"},{key:"marketValue",label:"Total Market Value"},{key:"status",label:"Inventory Status"},
   {key:"skuId",label:"SKU ID"},{key:"productId",label:"Product ID"},{key:"listingId",label:"Listing ID"},

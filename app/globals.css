@@ -1943,7 +1943,6 @@ tbody tr:last-child td {
 .management-table tbody tr { cursor: default; }
 .management-table th button { white-space: nowrap; }
 .management-money { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.management-cell-note { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
 .management-positive { color: var(--green); }
 .management-discrepancy { color: var(--danger); }
 .management-status { white-space: nowrap; }

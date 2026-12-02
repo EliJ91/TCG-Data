@@ -10,6 +10,8 @@ export type ManagementCard = {
   number: string;
   set: string;
   setCode?: string;
+  priceCategory?: 3|85;
+  priceGroup?: number;
   rarity?: string;
   condition: string;
   printing: string;
@@ -42,6 +44,7 @@ export type ManagementInventory = ParsedManagementInventory & FileInfo & {
   storefrontRevision?: string;
   seller?: SellerIdentity;
   marketplaceSellerKey?: string;
+  tcgcsv?: {prices: DailyPrices; publishedAt: number|null; incomplete: boolean};
 };
 export type DailyPrice = {productId: string; printing: string; cents: number | null};
 export type DailyPrices = Record<string, DailyPrice[]>;
@@ -322,6 +325,18 @@ export function parseDailyMarketFile(text: string) {
   return {prices,catalog:[...catalog.values()]};
 }
 
+export function parseTcgCsvPrices(value: unknown): DailyPrice[] {
+  const body=record(value);
+  if (body?.success!==true || !Array.isArray(body.results) || (Array.isArray(body.errors) && body.errors.length))
+    throw Error("TCGCSV returned an invalid price file.");
+  return body.results.flatMap(item=>{
+    const row=record(item);
+    const productId=id(String(row?.productId??""));
+    if (!productId || !row) return [];
+    return [{productId,printing:labelVariant(trim(row.subTypeName),printingNames),cents:moneyCents(row.marketPrice)}];
+  });
+}
+
 export function mergeDailyPrices(current: DailyPrices, entries: DailyPrice[]) {
   const update=new Map<string,Map<string,DailyPrice>>();
   for (const entry of entries) {
@@ -481,10 +496,12 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
     const pricesAvailable=status!=="Unable to Verify" || !left?.conflict;
     const variantPrice=listingKnown && pricesAvailable && left?.skuMarketPrice ? left.marketPrice : null;
     const marketplace=Boolean(seller?.marketplaceSellerKey && left);
+    const downloaded=listingKnown && pricesAvailable && seller?.tcgcsv
+      ? dailyMarket(seller.tcgcsv.prices,productId,printing):null;
     const fallback=pricesAvailable && !marketplace ? dailyMarket(daily,productId,printing):null;
-    const sourcePrice=listingKnown && pricesAvailable ? left?.marketPrice??null : null;
-    const marketPrice=variantPrice??fallback??sourcePrice;
-    const priceSource=variantPrice!==null?"TCGplayer export · SKU":fallback!==null?"TCGCSV daily · Product"
+    const sourcePrice=listingKnown && pricesAvailable && !(marketplace && seller?.tcgcsv) ? left?.marketPrice??null : null;
+    const marketPrice=downloaded??variantPrice??fallback??sourcePrice;
+    const priceSource=downloaded!==null?"TCGCSV daily · Product":variantPrice!==null?"TCGplayer export · SKU":fallback!==null?"TCGCSV daily · Product"
       :sourcePrice===null?null:marketplace?"TCGplayer marketplace · Product":"TCGplayer export · Product";
     const listPrice=listingKnown?left?.listPrice??null:null;
     const priceDifference=listPrice!==null && marketPrice!==null?listPrice-marketPrice:null;

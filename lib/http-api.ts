@@ -29,6 +29,8 @@ import { tournamentSource } from "./tournament-source";
 import { readManagementFile, saveManagementFile } from "./tcg-management-account-store";
 import { relayMarketplacePage } from "./tcg-marketplace-relay";
 import { marketplacePagePath } from "./tcg-marketplace-page";
+import { tcgCsvPricesPath } from "./tcgcsv-management";
+import { storefrontPrices } from "./tcgcsv-management-server";
 export async function handleApi(request:Request,owner:string,path:string,allowedOrigin?:string,marketplacePermitted=false){
   try {
     if (!owner) throw new AppError("Sign in to access your inventory.",401);
@@ -44,7 +46,11 @@ export async function handleApi(request:Request,owner:string,path:string,allowed
         throw new AppError("This request came from another website.", 403);
       if (path === "management/sortswift") return await saveManagementFile(owner,"sortswift",request);
       if (path === "management/storefront") return await saveManagementFile(owner,"storefront",request);
+      if (path===tcgCsvPricesPath.slice(5) && Number(request.headers.get("Content-Length"))>128_000)
+        throw new AppError("Too many price sets in one request.",413);
       const body = (await request.json()) as any;
+      if (path===tcgCsvPricesPath.slice(5))
+        return Response.json(await storefrontPrices(owner,body,request.signal),{headers:{"Cache-Control":"no-store"}});
       if (path === "preferences")
         return Response.json(await savePreferences(owner, body));
       if (path === "imports/start") {

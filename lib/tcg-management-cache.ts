@@ -1,8 +1,8 @@
-import { defaultSeller, mergeDailyPrices, type Catalog, type CatalogCard, type DailyPrice, type ManagementInventory,
+import { defaultSeller, type Catalog, type ManagementInventory,
   type MarketSnapshot, type Seller } from "./tcg-management";
 import { defaultManagementView, restoreManagementView, type ManagementView } from "./tcg-management-view";
 
-export type ManagementSource = "listed" | "owned" | "market";
+type ManagementSource = "listed" | "owned" | "market";
 type Issues = Partial<Record<ManagementSource,string>>;
 export type ManagementWorkspace = {
   seller: Seller;
@@ -58,21 +58,6 @@ export async function saveManagementPreference<K extends "seller"|"view">(scope:
     return ()=>undefined;
   });
 }
-
-export async function flagManagementIssue(scope: string, keys: ManagementSource[], message: string) {
-  return transact("readwrite",store=>{
-    const request=store.get([scope,"issues"]);
-    let issues: Issues={};
-    request.onsuccess=()=>{
-      issues={...request.result,...Object.fromEntries(keys.map(key=>[key,message]))};
-      store.put(issues,[scope,"issues"]);
-    };
-    return ()=>issues;
-  });
-}
-
-type Imports = {prices?: {entries: DailyPrice[]; filenames: string[]; importedAt: number}; catalog?: CatalogCard[]};
-
 export async function removeLegacyManagementCopies(scope: string, sources: ("owned"|"listed")[]) {
   return transact("readwrite",store=>{
     const currentIssues=store.get([scope,"issues"]);
@@ -85,42 +70,5 @@ export async function removeLegacyManagementCopies(scope: string, sources: ("own
       store.put(issues,[scope,"issues"]);
     };
     return ()=>undefined;
-  });
-}
-
-export async function saveManagementImports(scope: string, input: Imports) {
-  return transact("readwrite",(store,tx)=>{
-    const patch: Partial<ManagementWorkspace>={};
-    const currentIssues=store.get([scope,"issues"]);
-    currentIssues.onsuccess=()=>{
-      try {
-        const issues: Issues={...currentIssues.result};
-        if (input.prices) delete issues.market;
-        patch.issues=issues;
-        store.put(issues,[scope,"issues"]);
-      } catch { tx.abort(); }
-    };
-    if (input.prices) {
-      const {entries,filenames,importedAt}=input.prices;
-      const request=store.get([scope,"market"]);
-      request.onsuccess=()=>{
-        try {
-          const current=request.result as MarketSnapshot|undefined;
-          patch.market={prices:mergeDailyPrices(current?.prices??{},entries),importedAt,files:filenames};
-          store.put(patch.market,[scope,"market"]);
-        } catch { tx.abort(); }
-      };
-    }
-    if (input.catalog) {
-      const incoming=input.catalog;
-      const request=store.get([scope,"catalog"]);
-      request.onsuccess=()=>{
-        try {
-          patch.catalog={...request.result,...Object.fromEntries(incoming.map(card=>[card.productId,card]))};
-          store.put(patch.catalog,[scope,"catalog"]);
-        } catch { tx.abort(); }
-      };
-    }
-    return ()=>patch;
   });
 }

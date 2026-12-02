@@ -7,12 +7,12 @@ import { runImportWorker } from "../lib/import-client";
 import {
   checkSellerIdentity, compareManagement, configuredMarketplaceSellerKey, managementTotals, marketplaceSellerKey,
   sellerConfig, sellerSnapshotMatches,
-  type CatalogCard, type DailyPrice, type ManagementInventory, type ManagementRow, type ParsedManagementInventory, type Seller,
+  type ManagementInventory, type ManagementRow, type ParsedManagementInventory, type Seller,
 } from "../lib/tcg-management";
 import {
-  emptyManagementWorkspace, flagManagementIssue, readManagementWorkspace, saveManagementImports, saveManagementPreference,
+  emptyManagementWorkspace, readManagementWorkspace, saveManagementPreference,
   removeLegacyManagementCopies,
-  type ManagementSource, type ManagementWorkspace,
+  type ManagementWorkspace,
 } from "../lib/tcg-management-cache";
 import {
   defaultManagementView, emptyManagementFilters, filterManagementRows, managementColumns, managementFacets, managementFilterValues,
@@ -20,13 +20,14 @@ import {
 } from "../lib/tcg-management-view";
 import { refreshMarketplaceInventory } from "../lib/tcg-marketplace";
 import { marketplaceAuthorizedSellerKey } from "../lib/tcg-marketplace-page";
+import { refreshStorefrontPrices } from "../lib/tcgcsv-management";
 import { restoreSortSwiftCsv, restoreStorefrontSnapshot, uploadSortSwiftCsv, uploadStorefrontSnapshot } from "../lib/tcg-management-account";
 import { maxSortSwiftCsvBytes } from "../lib/sortswift-csv";
 import CardImagePreview, { type CardImage } from "./CardImagePreview";
 import CardNameLink from "./CardNameLink";
 import ColumnDialog from "./ColumnDialog";
 import InventoryCell from "./InventoryCell";
-import ManagementImportDialog, { type ImportProgress, type ManagementFiles, type ManagementImportMode } from "./ManagementImportDialog";
+import ManagementImportDialog, { type ImportProgress, type ManagementFiles } from "./ManagementImportDialog";
 import Modal from "./Modal";
 import WorkspaceNav from "./WorkspaceNav";
 
@@ -35,12 +36,11 @@ const pageSizes=[25,50,100];
 const filterLabels={set:"Set",condition:"Condition",language:"Language",printing:"Printing"};
 const priceColumns=new Set<ManagementColumn>(["listPrice","marketPrice","priceDifference","pricePercent","listingValue",
   "marketValue","shippingPrice","sortPrice","sortPriceDifference"]);
-const money=new Intl.NumberFormat(undefined,{style:"currency",currency:"USD"});
 const percent=new Intl.NumberFormat(undefined,{style:"percent",maximumFractionDigits:1});
 const number=new Intl.NumberFormat(undefined);
 const dateFormat=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"});
 const imageColumn={key:"csv:Image",label:"Image",kind:"text"} as const;
-const toMoney=(cents: number | null)=>cents===null?"—":money.format(cents/100);
+const toMoney=(cents: number | null)=>cents===null?"—":(cents/100).toFixed(2);
 const date=(time: number | null)=>time===null?"—":dateFormat.format(time);
 const message=(problem: unknown)=>problem instanceof Error?problem.message:String(problem);
 const formatCount=(count: number|null)=>count===null?"—":number.format(count);
@@ -49,7 +49,7 @@ function PriceCell({row,column}: {row: ManagementRow; column: "listPrice"|"marke
   const value=row[column];
   if (column==="marketPrice") return value===null
     ? <span className="muted" title="Market price unavailable">—</span>
-    : <>{toMoney(value)}<small className="management-cell-note">{row.priceSource}</small></>;
+    : <>{toMoney(value)}</>;
   const difference=column==="priceDifference"||column==="pricePercent";
   const color=value===null?"muted":difference && value>0?"management-positive":difference && value<0?"danger-text":undefined;
   const display=column==="pricePercent"?(value===null?"—":percent.format(value/100)):toMoney(value);
@@ -106,7 +106,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   const [workspace,setWorkspace]=useState<ManagementWorkspace>(emptyManagementWorkspace);
   const [loaded,setLoaded]=useState(false);
   const [page,setPage]=useState(1);
-  const [dialog,setDialog]=useState<ManagementImportMode|"settings"|"columns"|null>(null);
+  const [dialog,setDialog]=useState<"owned"|"settings"|"columns"|null>(null);
   const [image,setImage]=useState<CardImage|null>(null);
   const [progress,setProgress]=useState<ImportProgress|null>(null);
   const [error,setError]=useState("");
@@ -226,8 +226,10 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
         },
       });
       controller.signal.throwIfAborted();
+      setProgress({text:"Checking TCGCSV prices for your inventory sets…",completed:0,total:1});
+      const tcgcsv=await refreshStorefrontPrices(listed,workspace.listed?.tcgcsv,controller.signal);
       setProgress({text:"Saving TCGplayer inventory to your account…",completed:1,total:1});
-      const saved=await uploadStorefrontSnapshot(listed,workspace.listed?.storefrontRevision??null,{signal:controller.signal});
+      const saved=await uploadStorefrontSnapshot({...listed,tcgcsv},workspace.listed?.storefrontRevision??null,{signal:controller.signal});
       if (!saved) throw Error("The TCGplayer inventory could not be saved.");
       setWorkspace(current=>({...current,listed:saved,issues:{...current.issues,listed:undefined}}));
       setPage(1);
@@ -242,63 +244,28 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   };
 
   const importFiles=async (files: ManagementFiles)=>{
-    if (writing.current) return;
+    if (writing.current || !files.owned) return;
     const key=scope();
     if (!key) {setDialogError("Sign in before importing inventory.");return;}
     writing.current=true;
-    const total=Number(!!files.owned)+files.market.length;
-    let completed=0;
-    const attempted: ManagementSource[]=[];
-    if (files.market.length) attempted.push("market");
-    let filename="";
+    const filename=files.owned.name;
     const importedAt=Date.now();
-    const patch: Parameters<typeof saveManagementImports>[1]={};
-    const reading=(file: File)=>{
-      filename=file.name;
-      setProgress({text:"Reading "+file.name+"…",completed,total});
-    };
     setDialogError("");
     setStatus("");
     try {
-      if (files.owned) {
-        if (files.owned.size>maxSortSwiftCsvBytes) throw Error("Choose a SortSwift CSV of up to 32 MiB.");
-        reading(files.owned);
-        const parsed=await runImportWorker<ParsedManagementInventory>(await files.owned.text(),"management-sortswift");
-        setProgress({text:"Saving the SortSwift CSV to your account…",completed,total});
-        const stored=await uploadSortSwiftCsv({...parsed,filename,importedAt,file:files.owned,complete:files.ownedComplete},
-          workspace.owned?.csvRevision??null);
-        if (!stored) throw Error("The SortSwift CSV could not be saved.");
-        setWorkspace(current=>({...current,owned:stored,issues:{...current.issues,owned:undefined}}));
-        setPage(1);
-        setStatus("SortSwift CSV saved to your account.");
-        setDialog(null);
-        return;
-      }
-      if (files.market.length) {
-        const entries: DailyPrice[]=[], catalog: CatalogCard[]=[];
-        const filenames: string[]=[];
-        for (const file of files.market) {
-          reading(file);
-          const parsed=await runImportWorker<{prices: DailyPrice[]; catalog: CatalogCard[]}>(await file.text(),"management-prices");
-          for (const price of parsed.prices) entries.push(price);
-          for (const card of parsed.catalog) catalog.push(card);
-          filenames.push(file.name);
-          completed++;
-        }
-        patch.prices={entries,filenames,importedAt};
-        if (catalog.length) patch.catalog=catalog;
-      }
-      setProgress({text:"Saving snapshots in this browser…",completed,total});
-      const saved=await saveManagementImports(key,patch);
-      setWorkspace(current=>({...current,...saved}));
+      if (files.owned.size>maxSortSwiftCsvBytes) throw Error("Choose a SortSwift CSV of up to 32 MiB.");
+      setProgress({text:"Reading "+filename+"…",completed:0,total:1});
+      const parsed=await runImportWorker<ParsedManagementInventory>(await files.owned.text(),"management-sortswift");
+      setProgress({text:"Saving the SortSwift CSV to your account…",completed:0,total:1});
+      const stored=await uploadSortSwiftCsv({...parsed,filename,importedAt,file:files.owned,complete:files.ownedComplete},
+        workspace.owned?.csvRevision??null);
+      if (!stored) throw Error("The SortSwift CSV could not be saved.");
+      setWorkspace(current=>({...current,owned:stored,issues:{...current.issues,owned:undefined}}));
       setPage(1);
-      setStatus("Snapshots saved.");
+      setStatus("SortSwift CSV saved to your account.");
       setDialog(null);
     } catch (problem) {
-      const warning=(filename?filename+" · ":"")+message(problem);
-      setDialogError(warning+" Your previous snapshots remain available.");
-      const issues=attempted.length?await flagManagementIssue(key,attempted,warning).catch(()=>null):null;
-      if (issues) setWorkspace(current=>({...current,issues}));
+      setDialogError(filename+" · "+message(problem)+" Your previous CSV remains available.");
     } finally {
       writing.current=false;
       setProgress(null);
@@ -311,7 +278,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   const rows=useMemo(()=>compareManagement(
     listed && issues.listed ? {...listed,complete:false} : listed,
     owned && issues.owned ? {...owned,complete:false} : owned,
-    market?.prices??emptyPrices,catalog,sellerMatches,
+    listed?.tcgcsv?emptyPrices:market?.prices??emptyPrices,catalog,sellerMatches,
   ),[listed,owned,market,catalog,sellerMatches,issues.listed,issues.owned]);
   const totals=useMemo(()=>managementTotals(rows),[rows]);
   const facets=useMemo(()=>managementFilterValues(rows),[rows]);
@@ -326,7 +293,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   });
   const haveData=!!listed||!!owned;
   const lastSellerPrice=sellerMatches && listed?.cards.some(card=>card.marketPrice!==null)?listed.importedAt:0;
-  const priceTimestamp=Math.max(lastSellerPrice,market?.importedAt??0)||null;
+  const priceTimestamp=listed?.tcgcsv?listed.tcgcsv.publishedAt:Math.max(lastSellerPrice,market?.importedAt??0)||null;
   const staleSource=(label: string, warning: string | undefined, source: ManagementInventory | object | null)=>
     warning && source ? <p className="banner notice" role="status">{label} may be outdated. The last import failed. {warning}</p> : null;
 
@@ -345,7 +312,6 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
         <div><h1>TCG Management</h1><p>{seller.name}</p></div>
         <div className="actions">
           <button className="button primary" disabled={!ready || !marketplaceRefreshAllowed} onClick={()=>void refreshInventory()}><RefreshCw size={16}/> Refresh Inventory</button>
-          <button className="button" disabled={!ready} onClick={()=>open("market")}><RefreshCw size={16}/> Refresh Market Prices</button>
           <button className="button" disabled={!ready} onClick={()=>open("owned")}><Upload size={16}/> {owned?"Replace SortSwift CSV":"Upload SortSwift CSV"}</button>
         </div>
       </div>
@@ -358,7 +324,8 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             ? sellerMatches?"Seller Key verified":"Previous Seller Key"
             : (listed.complete?"Complete export":"Partial or unconfirmed export")+(sellerFileMatches?" · Seller details match":" · Seller not verified")}</dd>}</div>
         <div><dt>Market price refresh</dt><dd>{date(priceTimestamp)}</dd>
-          {market && <dd className="management-source-detail">TCGCSV daily · {date(market.importedAt)}</dd>}</div>
+          {listed?.tcgcsv && <dd className="management-source-detail">TCGCSV daily{listed.tcgcsv.incomplete?" · Some set prices are unavailable or older":""}</dd>}
+          {!listed?.tcgcsv && market && <dd className="management-source-detail">TCGCSV daily · {date(market.importedAt)}</dd>}</div>
         <div><dt>SortSwift CSV upload</dt><dd>{date(owned?.importedAt??null)}</dd>
           {owned && <dd className="management-source-detail">{owned.filename} · {owned.complete?"Complete export":"Partial or unconfirmed export"}{owned.csvRevision?" · Saved to account":""}</dd>}</div>
       </dl>
@@ -453,7 +420,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             </div>
           </div>
         </section>
-        <p className="management-source-note muted">{listed?.marketplaceSellerKey && "TCGplayer marketplace prices apply to the product across all variants. "}
+        <p className="management-source-note muted">{listed?.tcgcsv && "TCGCSV prices are matched by product and printing. "}
           Market totals and price differences include listings with available prices. Missing cards are confirmed against complete snapshots.</p>
       </> : loaded && !storageError && <p className="management-empty muted">{marketplaceRefreshAllowed
         ?"Refresh Inventory loads your storefront. Upload a SortSwift CSV to compare it."
@@ -464,7 +431,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
       onChange={columns=>changeView({columns},false)} onReset={()=>changeView({columns:defaultManagementView.columns},false)}
       onClose={()=>setDialog(null)} onDone={()=>{void viewWriter.current.then(()=>setDialog(null));}}/>}
     {dialog && dialog!=="settings" && dialog!=="columns" &&
-      <ManagementImportDialog mode={dialog} progress={progress} error={dialogError} onClose={()=>setDialog(null)} onImport={files=>void importFiles(files)}/>}
+      <ManagementImportDialog progress={progress} error={dialogError} onClose={()=>setDialog(null)} onImport={files=>void importFiles(files)}/>}
     {image && <CardImagePreview image={image} onClose={()=>setImage(null)}/>}
   </div>;
 }
