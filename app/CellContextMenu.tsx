@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { Copy, ExternalLink, Eye, Image as ImageIcon, Pencil } from "lucide-react";
 
-type CellOptions = {edit?: () => void; viewImage?: () => void};
+type CellOptions = {edit?: () => void; viewImage?: () => void; tcgListing?: string};
 type CellActions = CellOptions & {value?: string; viewData?: () => void; tcgPlayer?: string; x: number; y: number; anchor: HTMLElement; bounds: DOMRect};
 
 function CellContextMenu({actions,onClose}: {actions: CellActions;onClose: ()=>void}) {
@@ -67,6 +67,8 @@ function CellContextMenu({actions,onClose}: {actions: CellActions;onClose: ()=>v
       onClick={onClose}><ExternalLink size={15}/> Open TCG Player</a>}
     {actions.edit && <button type="button" role="menuitem" onClick={()=>{onClose();actions.edit?.();}}><Pencil size={15}/> Edit</button>}
     {actions.value!==undefined && <button type="button" role="menuitem" onClick={()=>void copy()}><Copy size={15}/> Copy</button>}
+    {actions.tcgListing && <a role="menuitem" href={actions.tcgListing} target="_blank" rel="noopener noreferrer"
+      onClick={onClose}><ExternalLink size={15}/> Open TCG Listing</a>}
     {actions.viewImage && <button type="button" role="menuitem" onClick={()=>{onClose();actions.viewImage?.();}}><ImageIcon size={15}/> View Image</button>}
     {failed===actions && <p className="cell-copy-error" role="status">Copy failed</p>}
   </div>;

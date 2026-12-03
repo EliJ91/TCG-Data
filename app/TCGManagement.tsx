@@ -25,7 +25,7 @@ import { restoreSortSwiftCsv, restoreStorefrontSnapshot, uploadSortSwiftCsv, upl
 import { maxSortSwiftCsvBytes } from "../lib/sortswift-csv";
 import CardImagePreview, { type CardImage } from "./CardImagePreview";
 import { useSavedCardData } from "./CardSalesDialog";
-import { tcgPlayerCardUrl } from "../lib/tcgplayer-card-link";
+import { tcgPlayerCardUrl, tcgPlayerListingUrl } from "../lib/tcgplayer-card-link";
 import { useCellContextMenu } from "./CellContextMenu";
 import ColumnDialog from "./ColumnDialog";
 import InventoryCell from "./InventoryCell";
@@ -467,6 +467,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
               data-copy-value={key==="image"?row.image||undefined:
                 key==="status" && row.comparisonNote?`${row.status}\n${row.comparisonNote}`:undefined}
               onClick={event=>showCellMenu(event,{
+                tcgListing:key==="status"?tcgPlayerListingUrl(row.productId):undefined,
                 viewImage:key==="image" && row.image?()=>setImage({src:row.image,name:row.name||"Card"}):undefined,
               })}>
               <ManagementCell row={row} column={key}/>
