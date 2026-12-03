@@ -90,6 +90,26 @@ test("never asserts a missing card against a partial, failed, conflicting or una
   assert.equal(compare(snapshot("TCGplayer Id,Total Quantity\n120,0","seller"),owned)[0].status,"Missing from TCGplayer");
 });
 
+test("unverified comparisons name the source or fields that need checking",()=>{
+  const listed=snapshot(listingHeader+"\n121,501,Test Card,Set,1,NM,Normal,EN,2,1,2,","seller");
+  const owned=snapshot(nativeFormat+"\n501,121,Test Card,Set,1,NM,Normal,EN,2,,","sortswift");
+  assert.equal(compare(listed,owned)[0].comparisonNote,"");
+  assert.match(compare(listed,null)[0].comparisonNote,/SortSwift CSV has not been loaded/);
+  assert.match(compare(null,owned)[0].comparisonNote,/TCGplayer inventory has not been loaded/);
+  assert.match(compare(listed,{...owned,cards:[],complete:false})[0].comparisonNote,/SortSwift CSV needs a complete/);
+  assert.match(compare(listed,owned,{},{},false)[0].comparisonNote,/different seller/);
+
+  const invalid=snapshot(nativeFormat+"\n501,121,Test Card,Set,1,NM,Normal,EN,invalid,,","sortswift");
+  assert.match(compare(listed,invalid)[0].comparisonNote,/invalid quantity in SortSwift CSV/);
+  const duplicate=snapshot(nativeFormat+"\n501,121,Test Card,Set,1,NM,Normal,EN,2,,\n501,121,Test Card,Set,1,NM,Normal,EN,4,,","sortswift");
+  assert.match(compare(listed,duplicate)[0].comparisonNote,/SortSwift CSV has conflicting rows for this card/);
+  const different=snapshot(nativeFormat+"\n501,121,Test Card,Set,1,LP,Normal,JP,2,,","sortswift");
+  assert.match(compare(listed,different)[0].comparisonNote,/disagree on condition, language/);
+  const differentSku=snapshot(nativeFormat+"\n501,122,Test Card,Set,1,NM,Normal,EN,2,,","sortswift");
+  assert.match(compare(listed,differentSku)[0].comparisonNote,/SortSwift CSV has a possible match. Check SKU IDs/);
+  assert.match(compare(listed,differentSku)[1].comparisonNote,/TCGplayer inventory has a possible match. Check SKU IDs/);
+});
+
 test("reads TCGCSV combined exports and prices JSON and keeps unavailable prices distinct from zero",()=>{
   const input="productId,name,imageUrl,extNumber,marketPrice,subTypeName\n501,Test Card,https://example.test/card.jpg,001,1,Normal\n501,Test Card,https://example.test/card.jpg,001,2,Reverse Holofoil";
   const parsed=management.parseDailyMarketFile(input);

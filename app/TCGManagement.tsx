@@ -68,7 +68,10 @@ function ManagementCell({row,column}: {row: ManagementRow; column: ManagementCol
     return <PriceCell row={row} column={column}/>;
   if (column==="listingValue" || column==="marketValue" || column==="shippingPrice" || column==="sortPrice" || column==="sortPriceDifference")
     return toMoney(row[column]);
-  if (column==="status") return <span className={"management-status "+(row.status==="Matched"?"management-positive":row.status.startsWith("Missing")||row.status==="Quantity Mismatch"?"management-discrepancy":"muted")}>{row.status}</span>;
+  if (column==="status") return <>
+    <span className={"management-status "+(row.status==="Matched"?"management-positive":row.status.startsWith("Missing")||row.status==="Quantity Mismatch"?"management-discrepancy":"muted")}>{row.status}</span>
+    {row.comparisonNote && <span className="management-status-note small muted">{row.comparisonNote}</span>}
+  </>;
   const value=row[column];
   return typeof value==="number"?formatCount(value):value||"—";
 }
@@ -412,7 +415,8 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             <tbody>{visible.map(row=><tr key={row.key}
               onContextMenu={event=>showRowMenu(event,()=>openCardData(row),tcgPlayerCardUrl(row.productId,row.name))}>
               {columns.map(({key})=><td key={key} className={priceColumns.has(key)?"management-money":undefined}
-              data-copy-value={key==="image"?row.image||undefined:undefined}
+              data-copy-value={key==="image"?row.image||undefined:
+                key==="status" && row.comparisonNote?`${row.status}\n${row.comparisonNote}`:undefined}
               onClick={event=>showCellMenu(event,{
                 viewImage:key==="image" && row.image?()=>setImage({src:row.image,name:row.name||"Card"}):undefined,
               })}>

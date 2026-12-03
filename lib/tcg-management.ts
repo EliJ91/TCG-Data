@@ -388,6 +388,7 @@ export type ManagementRow = {
   listingValue: number | null;
   marketValue: number | null;
   status: InventoryStatus;
+  comparisonNote: string;
   searchText: string;
 };
 
@@ -444,24 +445,51 @@ function indexedCoverage(cards: ManagementCard[]) {
   return {products,variants,skus,withoutSku,withoutProduct,withoutEither,withoutMetadata,withoutProductOrMetadata,withoutIdentity};
 }
 
-function distinguishable(card: ManagementCard, against: ReturnType<typeof indexedCoverage>,
-  metadata: ReturnType<typeof byMetadata>) {
+function identityProblem(card: ManagementCard, against: ReturnType<typeof indexedCoverage>,
+  metadata: ReturnType<typeof byMetadata>, source: string) {
   const variant=variantKey(card);
-  if (against.variants.has(variant) || against.skus.has(card.skuId)) return false;
+  if (against.skus.has(card.skuId) || against.variants.has(variant))
+    return `${source} has a possible match. Check SKU IDs and duplicate rows for this variant.`;
   const keys=metadataKeys(card);
-  if (keys.some(key=>card.productId?metadata.get(key)?.missingProduct:metadata.has(key))) return false;
+  if (keys.some(key=>card.productId?metadata.get(key)?.missingProduct:metadata.has(key)))
+    return `${source} has a possible match by set and card number. Check Product IDs and duplicate variants.`;
   const sameProduct=against.products.get(card.productId);
+  const productProblem=`${source} has this Product ID. Compare SKU ID, condition, printing, and language for this card in both sources.`;
+  const coverageProblem=`Some rows in ${source} lack identifiers needed to rule out a match. Check SKU ID, Product ID, and variant details.`;
   if (card.skuId) {
-    if (!card.productId) return against.withoutSku===0;
-    return !(keys.length?against.withoutIdentity:against.withoutEither) && !(variant?sameProduct?.missingBoth:sameProduct?.missingSku);
+    if (!card.productId) return against.withoutSku ? `Some rows in ${source} are missing a SKU ID. Check the SKU ID or add variant details to this row.` : "";
+    if (variant?sameProduct?.missingBoth:sameProduct?.missingSku) return productProblem;
+    return (keys.length?against.withoutIdentity:against.withoutEither) ? coverageProblem : "";
   }
-  if (variant) return !(keys.length?against.withoutProductOrMetadata:against.withoutProduct) && !sameProduct?.missingVariant;
-  return Boolean(keys.length && !against.withoutMetadata);
+  if (variant) {
+    if (sameProduct?.missingVariant) return productProblem;
+    return (keys.length?against.withoutProductOrMetadata:against.withoutProduct) ? coverageProblem : "";
+  }
+  return !keys.length || against.withoutMetadata
+    ? `Check set, card number, condition, printing, and language in ${source} for a possible match.` : "";
+}
+
+const variantFields=["productId","condition","printing","language"] as const;
+function variantFieldDiffers(a: ManagementCard,b: ManagementCard,field: typeof variantFields[number]) {
+  return Boolean(a[field] && b[field] && matchLabel(a[field])!==matchLabel(b[field]));
 }
 
 function conflictingVariants(a: ManagementCard,b: ManagementCard) {
-  return (["productId","condition","printing","language"] as const).some(field=>
-    a[field] && b[field] && matchLabel(a[field])!==matchLabel(b[field]));
+  return variantFields.some(field=>variantFieldDiffers(a,b,field));
+}
+
+function rowComparisonProblem(card: ManagementCard, source: string) {
+  if (card.conflict) return `${source} has conflicting rows for this card.`;
+  if (card.quantity===null) return `This row has a blank or invalid quantity in ${source}.`;
+  return "";
+}
+
+function inventoryComparisonProblem(snapshot: ManagementInventory|null, source: string) {
+  if (!snapshot) return `${source} has not been loaded.`;
+  if (snapshot.conflicts) return `${source} contains conflicting rows. Check duplicate entries before comparing missing cards.`;
+  if (snapshot.invalidQuantities) return `${source} contains blank or invalid quantities.`;
+  if (!snapshot.complete) return `${source} needs a complete, current inventory to confirm a missing card.`;
+  return "";
 }
 
 function dailyMarket(prices: DailyPrices, productId: string, printing: string) {
@@ -479,11 +507,13 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
   const remainingListed=new Set(listed), remainingOwned=new Set(owned);
   const conflictedListed: ManagementCard[]=[], conflictedOwned: ManagementCard[]=[];
   const results: ManagementRow[]=[];
-  const complete=(snapshot: ManagementInventory|null)=>Boolean(snapshot?.complete && !snapshot.conflicts && !snapshot.invalidQuantities);
-  const sellerComplete=complete(seller) && sellerMatches;
-  const ownedComplete=complete(sortswift);
+  const sellerSource="TCGplayer inventory", ownedSource="SortSwift CSV";
+  const sellerProblem=seller && !sellerMatches
+    ? "The saved TCGplayer inventory belongs to a different seller."
+    : inventoryComparisonProblem(seller,sellerSource);
+  const ownedProblem=inventoryComparisonProblem(sortswift,ownedSource);
 
-  function add(left: ManagementCard|null,right: ManagementCard|null, status: InventoryStatus) {
+  function add(left: ManagementCard|null,right: ManagementCard|null, status: InventoryStatus, comparisonNote="") {
     if (!left && !right) return;
     if ((!left || left.quantity===0) && (!right || right.quantity===0)) return;
     const matched=Boolean(left && right && !left.conflict && !right.conflict && !conflictingVariants(left,right));
@@ -523,7 +553,7 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
       name,number,set,setCode,rarity,condition,printing,language,skuId,productId,listingId,
       tcgQuantity,sortQuantity,quantityDifference:tcgQuantity!==null && sortQuantity!==null
         && status!=="Unable to Verify" ? sortQuantity-tcgQuantity:null,
-      listPrice,marketPrice,priceSource,priceDifference,pricePercent:priceDifference!==null && marketPrice ? priceDifference/marketPrice*100:null,status,
+      listPrice,marketPrice,priceSource,priceDifference,pricePercent:priceDifference!==null && marketPrice ? priceDifference/marketPrice*100:null,status,comparisonNote,
       shippingPrice:left?.shippingPrice??null,sortPrice,sortPriceDifference,
       listingValue:listingKnown && listPrice!==null && tcgQuantity!==null?listPrice*tcgQuantity:null,
       marketValue:listingKnown && marketPrice!==null && tcgQuantity!==null?marketPrice*tcgQuantity:null,
@@ -534,19 +564,28 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
   function pair(left: ManagementCard,right: ManagementCard) {
     remainingListed.delete(left);
     remainingOwned.delete(right);
-    const conflict=left.conflict || right.conflict || conflictingVariants(left,right);
+    const variantConflict=conflictingVariants(left,right);
+    const conflict=left.conflict || right.conflict || variantConflict;
     if (conflict) {
       conflictedListed.push(left);
       conflictedOwned.push(right);
     }
-    const known=sellerMatches && !conflict && left.quantity!==null && right.quantity!==null;
-    let status: InventoryStatus="Unable to Verify";
-    if (known) {
-      if (left.quantity===0 && right.quantity!==0) status=sellerComplete?"Missing from TCGplayer":"Unable to Verify";
-      else if (right.quantity===0 && left.quantity!==0) status=ownedComplete?"Missing from SortSwift":"Unable to Verify";
-      else status=left.quantity===right.quantity?"Matched":"Quantity Mismatch";
+    if (conflict || left.quantity===null || right.quantity===null) {
+      const fields=variantConflict ? variantFields.filter(field=>variantFieldDiffers(left,right,field))
+        .map(field=>field==="productId"?"Product ID":field) : [];
+      const note=[
+        rowComparisonProblem(left,sellerSource),
+        rowComparisonProblem(right,ownedSource),
+        fields.length ? `TCGplayer and SortSwift disagree on ${fields.join(", ")}.` : "",
+      ].filter(Boolean).join(" ");
+      add(left,right,"Unable to Verify",note);
+    } else if (left.quantity===0 && right.quantity!==0) {
+      add(left,right,sellerProblem?"Unable to Verify":"Missing from TCGplayer",sellerProblem);
+    } else if (right.quantity===0 && left.quantity!==0) {
+      add(left,right,ownedProblem?"Unable to Verify":"Missing from SortSwift",ownedProblem);
+    } else {
+      add(left,right,left.quantity===right.quantity?"Matched":"Quantity Mismatch");
     }
-    add(left,right,status);
   }
 
   const listedMetadata=byMetadata(listed), ownedMetadata=byMetadata(owned);
@@ -583,16 +622,25 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
   const listedCoverage=indexedCoverage([...remainingListed,...conflictedListed]);
   const ownedCoverage=indexedCoverage([...remainingOwned,...conflictedOwned]);
   for (const left of remainingListed) {
-    const status=left.conflict || left.quantity===null || !sellerMatches ? "Unable to Verify"
-      : !left.skuId && !variantKey(left) && !metadataKeys(left).length ? "Unmatched Product"
-      : ownedComplete && distinguishable(left,ownedCoverage,ownedMetadata) ? "Missing from SortSwift" : "Unable to Verify";
-    add(left,null,status);
+    const problem=rowComparisonProblem(left,sellerSource) || (!sellerMatches?sellerProblem:"");
+    if (problem) add(left,null,"Unable to Verify",problem);
+    else if (!left.skuId && !variantKey(left) && !metadataKeys(left).length)
+      add(left,null,"Unmatched Product","The TCGplayer row needs a SKU ID or enough card and variant details to identify it.");
+    else {
+      const note=ownedProblem || identityProblem(left,ownedCoverage,ownedMetadata,ownedSource);
+      add(left,null,note?"Unable to Verify":"Missing from SortSwift",note);
+    }
   }
   for (const right of remainingOwned) {
-    const status=right.conflict || right.quantity===null ? "Unable to Verify"
-      : !right.skuId && !variantKey(right) && (!seller || !metadataKeys(right).length) ? "Unmatched Product"
-      : sellerComplete && distinguishable(right,listedCoverage,listedMetadata) ? "Missing from TCGplayer" : "Unable to Verify";
-    add(null,right,status);
+    const problem=rowComparisonProblem(right,ownedSource);
+    if (problem) add(null,right,"Unable to Verify",problem);
+    else if (!right.skuId && !variantKey(right) && (!seller || !metadataKeys(right).length))
+      add(null,right,"Unmatched Product",metadataKeys(right).length ? sellerProblem
+        : "The SortSwift row needs a SKU ID or enough card and variant details to identify it.");
+    else {
+      const note=sellerProblem || identityProblem(right,listedCoverage,listedMetadata,sellerSource);
+      add(null,right,note?"Unable to Verify":"Missing from TCGplayer",note);
+    }
   }
   return results;
 }

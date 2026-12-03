@@ -1962,6 +1962,13 @@ tbody tr:last-child td {
 .management-positive { color: var(--green); }
 .management-discrepancy { color: var(--danger); }
 .management-status { white-space: nowrap; }
+.management-status-note {
+  display: block;
+  width: max-content;
+  max-width: 32ch;
+  margin-top: 3px;
+  white-space: normal;
+}
 .management-empty { padding: 24px; }
 .management-form { display: grid; gap: 16px; }
 .management-form fieldset {
