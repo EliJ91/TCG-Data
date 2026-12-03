@@ -1,5 +1,5 @@
 import { numericFilterValue } from "./domain";
-import type { ManagementRow } from "./tcg-management";
+import { isInventoryDiscrepancy, type ManagementRow } from "./tcg-management";
 
 export const managementColumns=[
   {key:"image",label:"Card Image"},{key:"name",label:"Card Name"},{key:"number",label:"Card Number"},
@@ -71,8 +71,7 @@ export function filterManagementRows(rows: ManagementRow[], view: ManagementView
     if (filters.comparison==="missing-sort") return row.status==="Missing from SortSwift";
     if (filters.comparison==="price-discrepancies") return Boolean(row.sortPriceDifference);
     if (filters.comparison==="unverified") return row.status==="Unable to Verify" || row.status==="Unmatched Product";
-    if (filters.comparison==="discrepancies")
-      return ["Quantity Mismatch","Missing from TCGplayer","Missing from SortSwift"].includes(row.status);
+    if (filters.comparison==="discrepancies") return isInventoryDiscrepancy(row.status);
     return true;
   });
   return next.sort((a,b)=>{

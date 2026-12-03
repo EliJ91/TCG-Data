@@ -645,6 +645,21 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
   return results;
 }
 
+export function isInventoryDiscrepancy(status: InventoryStatus) {
+  return status==="Quantity Mismatch" || status==="Missing from TCGplayer" || status==="Missing from SortSwift";
+}
+
+export function inventoryDiscrepancyIds(rows: ManagementRow[], field: "productId" | "skuId") {
+  const ids=new Set<string>();
+  let withoutId=0;
+  for (const row of rows) {
+    if (!isInventoryDiscrepancy(row.status)) continue;
+    if (row[field]) ids.add(row[field]);
+    else withoutId++;
+  }
+  return {text:[...ids].join(", "), count:ids.size, withoutId};
+}
+
 export function managementTotals(rows: ManagementRow[]) {
   const products=new Set<string>();
   const totals={products:0,listings:0,tcgQuantity:0,sortQuantity:0,listedValue:null as number|null,marketValue:null as number|null,
@@ -662,7 +677,7 @@ export function managementTotals(rows: ManagementRow[]) {
       if ((row.priceDifference??0)>0) totals.above++;
       if ((row.priceDifference??0)<0) totals.below++;
     }
-    if (["Quantity Mismatch","Missing from TCGplayer","Missing from SortSwift"].includes(row.status)) totals.discrepancies++;
+    if (isInventoryDiscrepancy(row.status)) totals.discrepancies++;
     if (row.status==="Missing from TCGplayer") totals.missingTcg++;
     if (row.status==="Missing from SortSwift") totals.missingSort++;
     if (row.status==="Unmatched Product" || row.status==="Unable to Verify") totals.unverified++;

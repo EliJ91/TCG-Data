@@ -110,6 +110,22 @@ test("unverified comparisons name the source or fields that need checking",()=>{
   assert.match(compare(listed,differentSku)[1].comparisonNote,/TCGplayer inventory has a possible match. Check SKU IDs/);
 });
 
+test("discrepancy ID lists use comma and space, deduplicate IDs, and count missing IDs",()=>{
+  const idList=management.inventoryDiscrepancyIds;
+  const rows=[
+    {status:"Quantity Mismatch",productId:"501",skuId:"121"},
+    {status:"Missing from SortSwift",productId:"501",skuId:"122"},
+    {status:"Missing from TCGplayer",productId:"502",skuId:"123"},
+    {status:"Missing from TCGplayer",productId:"",skuId:"124"},
+    {status:"Missing from TCGplayer",productId:"503",skuId:""},
+    {status:"Matched",productId:"504",skuId:"125",sortPriceDifference:100},
+    {status:"Unable to Verify",productId:"505",skuId:"126"},
+  ];
+  assert.deepEqual(idList(rows,"productId"),{text:"501, 502, 503",count:3,withoutId:1});
+  assert.deepEqual(idList(rows,"skuId"),{text:"121, 122, 123, 124",count:4,withoutId:1});
+  assert.deepEqual(idList(rows.slice(-2),"productId"),{text:"",count:0,withoutId:0});
+});
+
 test("reads TCGCSV combined exports and prices JSON and keeps unavailable prices distinct from zero",()=>{
   const input="productId,name,imageUrl,extNumber,marketPrice,subTypeName\n501,Test Card,https://example.test/card.jpg,001,1,Normal\n501,Test Card,https://example.test/card.jpg,001,2,Reverse Holofoil";
   const parsed=management.parseDailyMarketFile(input);

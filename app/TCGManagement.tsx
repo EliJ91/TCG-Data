@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Columns3, RefreshCw, Settings2, Upload } from "lucide-react";
+import { Columns3, Copy, RefreshCw, Settings2, Upload } from "lucide-react";
 import { inventoryCacheScope } from "../lib/client-api";
 import { runImportWorker } from "../lib/import-client";
 import {
-  checkSellerIdentity, compareManagement, configuredMarketplaceSellerKey, managementTotals, marketplaceSellerKey,
+  checkSellerIdentity, compareManagement, configuredMarketplaceSellerKey, inventoryDiscrepancyIds, managementTotals, marketplaceSellerKey,
   sellerConfig, sellerSnapshotMatches,
   type ManagementInventory, type ManagementRow, type ParsedManagementInventory, type Seller,
 } from "../lib/tcg-management";
@@ -108,6 +108,50 @@ function SellerSettings({seller,error,onSave,onClose}: {
   </Modal>;
 }
 
+function DiscrepancyIdsDialog({rows,onClose}: {rows: ManagementRow[]; onClose: ()=>void}) {
+  const [idField,setIdField]=useState<"productId"|"skuId">("productId");
+  const [copyStatus,setCopyStatus]=useState("");
+  const output=useRef<HTMLTextAreaElement>(null);
+  const {text,count,withoutId}=useMemo(()=>inventoryDiscrepancyIds(rows,idField),[rows,idField]);
+  const idLabel=idField==="productId"?"Product ID":"SKU ID";
+
+  async function copyIds() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyStatus("IDs copied.");
+    } catch {
+      output.current?.focus();
+      output.current?.select();
+      setCopyStatus("Clipboard access failed. Copy the selected IDs manually.");
+    }
+  }
+
+  return <Modal title="Inventory discrepancy IDs" onClose={onClose}>
+    <div className="modal-body management-form">
+      <p className="muted">Includes quantity mismatches and confirmed missing cards across the full comparison.</p>
+      <label>ID type
+        <select value={idField} onChange={event=>{
+          setIdField(event.target.value==="skuId"?"skuId":"productId");
+          setCopyStatus("");
+        }}>
+          <option value="productId">TCGplayer Product ID</option>
+          <option value="skuId">TCGplayer SKU ID</option>
+        </select>
+      </label>
+      {count>0 && <label>{formatCount(count)} unique {idLabel}{count===1?"":"s"}
+        <textarea ref={output} aria-label={idLabel+" list"} readOnly rows={5} value={text}/>
+      </label>}
+      {!count && !withoutId && <p>No confirmed inventory discrepancies.</p>}
+      {withoutId>0 && <p className="muted">{formatCount(withoutId)} {withoutId===1?"row has":"rows have"} no {idLabel}.</p>}
+      {copyStatus && <p role="status">{copyStatus}</p>}
+    </div>
+    <div className="modal-footer">
+      <button type="button" className="button" onClick={onClose}>Close</button>
+      <button type="button" className="button primary" disabled={!text} onClick={()=>void copyIds()}><Copy size={16}/> Copy IDs</button>
+    </div>
+  </Modal>;
+}
+
 export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshAllowed=false}: {
   onSignOut?:()=>void;legacyScope?:string;marketplaceRefreshAllowed?:boolean;
 }) {
@@ -116,7 +160,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   const [workspace,setWorkspace]=useState<ManagementWorkspace>(emptyManagementWorkspace);
   const [loaded,setLoaded]=useState(false);
   const [page,setPage]=useState(1);
-  const [dialog,setDialog]=useState<"owned"|"settings"|"columns"|null>(null);
+  const [dialog,setDialog]=useState<"owned"|"settings"|"columns"|"discrepancyIds"|null>(null);
   const [image,setImage]=useState<CardImage|null>(null);
   const [progress,setProgress]=useState<ImportProgress|null>(null);
   const [error,setError]=useState("");
@@ -375,6 +419,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
                 onChange={event=>changeFilters({search:event.target.value})}/>
             </label>
             <div className="actions">
+              <button type="button" className="button" aria-haspopup="dialog" onClick={()=>open("discrepancyIds")}>Discrepancy IDs</button>
               <button type="button" className="button" aria-label="Table columns" aria-haspopup="dialog" onClick={()=>open("columns")}><Columns3 size={16}/> Columns</button>
               <button type="button" className="button" onClick={()=>changeView({filters:emptyManagementFilters})}>Reset filters</button>
             </div>
@@ -448,7 +493,8 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
     {dialog==="columns" && <ColumnDialog columns={[...managementColumns]} visibleColumns={view.columns}
       onChange={columns=>changeView({columns},false)} onReset={()=>changeView({columns:defaultManagementView.columns},false)}
       onClose={()=>setDialog(null)} onDone={()=>{void viewWriter.current.then(()=>setDialog(null));}}/>}
-    {dialog && dialog!=="settings" && dialog!=="columns" &&
+    {dialog==="discrepancyIds" && <DiscrepancyIdsDialog rows={rows} onClose={()=>setDialog(null)}/>}
+    {dialog==="owned" &&
       <ManagementImportDialog progress={progress} error={dialogError} onClose={()=>setDialog(null)} onImport={files=>void importFiles(files)}/>}
     {image && <CardImagePreview image={image} onClose={()=>setImage(null)}/>}
   </div>;
