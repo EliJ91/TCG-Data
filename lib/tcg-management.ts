@@ -650,14 +650,20 @@ export function isInventoryDiscrepancy(status: InventoryStatus) {
 }
 
 export function missingOrUnverifiedInventoryIds(rows: ManagementRow[], field: "productId" | "skuId") {
-  const ids=new Set<string>();
-  let withoutId=0;
+  const ids: string[]=[];
+  const otherField=field==="productId"?"skuId":"productId";
+  let missing=0, unverified=0, withoutId=0, withOtherId=0;
   for (const row of rows) {
     if (row.status==="Matched" || row.status==="Quantity Mismatch") continue;
-    if (row[field]) ids.add(row[field]);
-    else withoutId++;
+    if (row.status==="Missing from TCGplayer" || row.status==="Missing from SortSwift") missing++;
+    else unverified++;
+    if (row[field]) ids.push(row[field]);
+    else {
+      withoutId++;
+      if (row[otherField]) withOtherId++;
+    }
   }
-  return {text:[...ids].join(", "), count:ids.size, withoutId};
+  return {text:ids.join(", "), count:ids.length, missing, unverified, withoutId, withOtherId};
 }
 
 export function managementTotals(rows: ManagementRow[]) {

@@ -112,8 +112,9 @@ function DiscrepancyIdsDialog({rows,onClose}: {rows: ManagementRow[]; onClose: (
   const [idField,setIdField]=useState<"productId"|"skuId">("productId");
   const [copyStatus,setCopyStatus]=useState("");
   const output=useRef<HTMLTextAreaElement>(null);
-  const {text,count,withoutId}=useMemo(()=>missingOrUnverifiedInventoryIds(rows,idField),[rows,idField]);
+  const {text,count,missing,unverified,withoutId,withOtherId}=useMemo(()=>missingOrUnverifiedInventoryIds(rows,idField),[rows,idField]);
   const idLabel=idField==="productId"?"Product ID":"SKU ID";
+  const otherIdLabel=idField==="productId"?"SKU ID":"Product ID";
 
   async function copyIds() {
     try {
@@ -128,7 +129,7 @@ function DiscrepancyIdsDialog({rows,onClose}: {rows: ManagementRow[]; onClose: (
 
   return <Modal title="Missing and unverified IDs" onClose={onClose}>
     <div className="modal-body management-form">
-      <p className="muted">Includes cards missing from either source and cards whose match could not be verified across the full comparison.</p>
+      <p className="muted">{formatCount(missing)} missing · {formatCount(unverified)} unverified across the full comparison</p>
       <label>ID type
         <select value={idField} onChange={event=>{
           setIdField(event.target.value==="skuId"?"skuId":"productId");
@@ -138,11 +139,14 @@ function DiscrepancyIdsDialog({rows,onClose}: {rows: ManagementRow[]; onClose: (
           <option value="skuId">TCGplayer SKU ID</option>
         </select>
       </label>
-      {count>0 && <label>{formatCount(count)} unique {idLabel}{count===1?"":"s"}
+      {count>0 && <label>{idLabel}s for {formatCount(count)} of {formatCount(count+withoutId)} rows
         <textarea ref={output} aria-label={idLabel+" list"} readOnly rows={5} value={text}/>
       </label>}
       {!count && !withoutId && <p>No missing or unverified cards.</p>}
-      {withoutId>0 && <p className="muted">{formatCount(withoutId)} {withoutId===1?"row has":"rows have"} no {idLabel}.</p>}
+      {withoutId>0 && <p className="muted">
+        {formatCount(withoutId)} {withoutId===1?"row has":"rows have"} no {idLabel}.
+        {withOtherId>0 && ` Switch to ${otherIdLabel} to get IDs for ${formatCount(withOtherId)} of those rows.`}
+      </p>}
       {copyStatus && <p role="status">{copyStatus}</p>}
     </div>
     <div className="modal-footer">

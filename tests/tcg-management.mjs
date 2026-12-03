@@ -110,7 +110,7 @@ test("unverified comparisons name the source or fields that need checking",()=>{
   assert.match(compare(listed,differentSku)[1].comparisonNote,/TCGplayer inventory has a possible match. Check SKU IDs/);
 });
 
-test("discrepancy ID lists contain missing and unverified cards with unique comma-separated IDs",()=>{
+test("discrepancy ID lists keep one ID per eligible row and account for rows without an ID",()=>{
   const idList=management.missingOrUnverifiedInventoryIds;
   const rows=[
     {status:"Missing from SortSwift",productId:"501",skuId:"122"},
@@ -120,12 +120,17 @@ test("discrepancy ID lists contain missing and unverified cards with unique comm
     {status:"Unable to Verify",productId:"501",skuId:"122"},
     {status:"Unable to Verify",productId:"505",skuId:"126"},
     {status:"Unmatched Product",productId:"506",skuId:""},
+    {status:"Unmatched Product",productId:"",skuId:""},
     {status:"Matched",productId:"504",skuId:"125",sortPriceDifference:100},
     {status:"Quantity Mismatch",productId:"507",skuId:"121"},
   ];
-  assert.deepEqual(idList(rows,"productId"),{text:"501, 502, 503, 505, 506",count:5,withoutId:1});
-  assert.deepEqual(idList(rows,"skuId"),{text:"122, 123, 124, 126",count:4,withoutId:2});
-  assert.deepEqual(idList(rows.slice(-2),"productId"),{text:"",count:0,withoutId:0});
+  assert.deepEqual(idList(rows,"productId"),{
+    text:"501, 502, 503, 501, 505, 506",count:6,missing:4,unverified:4,withoutId:2,withOtherId:1,
+  });
+  assert.deepEqual(idList(rows,"skuId"),{
+    text:"122, 123, 124, 122, 126",count:5,missing:4,unverified:4,withoutId:3,withOtherId:2,
+  });
+  assert.deepEqual(idList(rows.slice(-2),"productId"),{text:"",count:0,missing:0,unverified:0,withoutId:0,withOtherId:0});
 });
 
 test("reads TCGCSV combined exports and prices JSON and keeps unavailable prices distinct from zero",()=>{
