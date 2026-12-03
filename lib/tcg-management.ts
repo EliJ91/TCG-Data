@@ -649,11 +649,11 @@ export function isInventoryDiscrepancy(status: InventoryStatus) {
   return status==="Quantity Mismatch" || status==="Missing from TCGplayer" || status==="Missing from SortSwift";
 }
 
-export function inventoryDiscrepancyIds(rows: ManagementRow[], field: "productId" | "skuId") {
+export function missingOrUnverifiedInventoryIds(rows: ManagementRow[], field: "productId" | "skuId") {
   const ids=new Set<string>();
   let withoutId=0;
   for (const row of rows) {
-    if (!isInventoryDiscrepancy(row.status)) continue;
+    if (row.status==="Matched" || row.status==="Quantity Mismatch") continue;
     if (row[field]) ids.add(row[field]);
     else withoutId++;
   }

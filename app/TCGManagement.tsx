@@ -5,8 +5,8 @@ import { Columns3, Copy, RefreshCw, Settings2, Upload } from "lucide-react";
 import { inventoryCacheScope } from "../lib/client-api";
 import { runImportWorker } from "../lib/import-client";
 import {
-  checkSellerIdentity, compareManagement, configuredMarketplaceSellerKey, inventoryDiscrepancyIds, managementTotals, marketplaceSellerKey,
-  sellerConfig, sellerSnapshotMatches,
+  checkSellerIdentity, compareManagement, configuredMarketplaceSellerKey, managementTotals, marketplaceSellerKey,
+  missingOrUnverifiedInventoryIds, sellerConfig, sellerSnapshotMatches,
   type ManagementInventory, type ManagementRow, type ParsedManagementInventory, type Seller,
 } from "../lib/tcg-management";
 import {
@@ -112,7 +112,7 @@ function DiscrepancyIdsDialog({rows,onClose}: {rows: ManagementRow[]; onClose: (
   const [idField,setIdField]=useState<"productId"|"skuId">("productId");
   const [copyStatus,setCopyStatus]=useState("");
   const output=useRef<HTMLTextAreaElement>(null);
-  const {text,count,withoutId}=useMemo(()=>inventoryDiscrepancyIds(rows,idField),[rows,idField]);
+  const {text,count,withoutId}=useMemo(()=>missingOrUnverifiedInventoryIds(rows,idField),[rows,idField]);
   const idLabel=idField==="productId"?"Product ID":"SKU ID";
 
   async function copyIds() {
@@ -126,9 +126,9 @@ function DiscrepancyIdsDialog({rows,onClose}: {rows: ManagementRow[]; onClose: (
     }
   }
 
-  return <Modal title="Inventory discrepancy IDs" onClose={onClose}>
+  return <Modal title="Missing and unverified IDs" onClose={onClose}>
     <div className="modal-body management-form">
-      <p className="muted">Includes quantity mismatches and confirmed missing cards across the full comparison.</p>
+      <p className="muted">Includes cards missing from either source and cards whose match could not be verified across the full comparison.</p>
       <label>ID type
         <select value={idField} onChange={event=>{
           setIdField(event.target.value==="skuId"?"skuId":"productId");
@@ -141,7 +141,7 @@ function DiscrepancyIdsDialog({rows,onClose}: {rows: ManagementRow[]; onClose: (
       {count>0 && <label>{formatCount(count)} unique {idLabel}{count===1?"":"s"}
         <textarea ref={output} aria-label={idLabel+" list"} readOnly rows={5} value={text}/>
       </label>}
-      {!count && !withoutId && <p>No confirmed inventory discrepancies.</p>}
+      {!count && !withoutId && <p>No missing or unverified cards.</p>}
       {withoutId>0 && <p className="muted">{formatCount(withoutId)} {withoutId===1?"row has":"rows have"} no {idLabel}.</p>}
       {copyStatus && <p role="status">{copyStatus}</p>}
     </div>

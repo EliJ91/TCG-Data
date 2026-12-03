@@ -110,19 +110,21 @@ test("unverified comparisons name the source or fields that need checking",()=>{
   assert.match(compare(listed,differentSku)[1].comparisonNote,/TCGplayer inventory has a possible match. Check SKU IDs/);
 });
 
-test("discrepancy ID lists use comma and space, deduplicate IDs, and count missing IDs",()=>{
-  const idList=management.inventoryDiscrepancyIds;
+test("discrepancy ID lists contain missing and unverified cards with unique comma-separated IDs",()=>{
+  const idList=management.missingOrUnverifiedInventoryIds;
   const rows=[
-    {status:"Quantity Mismatch",productId:"501",skuId:"121"},
     {status:"Missing from SortSwift",productId:"501",skuId:"122"},
     {status:"Missing from TCGplayer",productId:"502",skuId:"123"},
     {status:"Missing from TCGplayer",productId:"",skuId:"124"},
     {status:"Missing from TCGplayer",productId:"503",skuId:""},
-    {status:"Matched",productId:"504",skuId:"125",sortPriceDifference:100},
+    {status:"Unable to Verify",productId:"501",skuId:"122"},
     {status:"Unable to Verify",productId:"505",skuId:"126"},
+    {status:"Unmatched Product",productId:"506",skuId:""},
+    {status:"Matched",productId:"504",skuId:"125",sortPriceDifference:100},
+    {status:"Quantity Mismatch",productId:"507",skuId:"121"},
   ];
-  assert.deepEqual(idList(rows,"productId"),{text:"501, 502, 503",count:3,withoutId:1});
-  assert.deepEqual(idList(rows,"skuId"),{text:"121, 122, 123, 124",count:4,withoutId:1});
+  assert.deepEqual(idList(rows,"productId"),{text:"501, 502, 503, 505, 506",count:5,withoutId:1});
+  assert.deepEqual(idList(rows,"skuId"),{text:"122, 123, 124, 126",count:4,withoutId:2});
   assert.deepEqual(idList(rows.slice(-2),"productId"),{text:"",count:0,withoutId:0});
 });
 
