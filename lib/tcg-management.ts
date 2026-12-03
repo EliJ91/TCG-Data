@@ -57,6 +57,7 @@ const normalized=(value: string)=>normalizeLabel(value.normalize("NFKD").replace
 const matchLabel=(value: string)=>value.normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase();
 export const numericTcgId=(value: string)=>/^\d+$/.test(value) ? value.replace(/^0+/,"") : "";
 const id=numericTcgId;
+const importedProductId=(value: string)=>id(productIdFrom(value));
 const sellerKey=/^[A-Za-z0-9_-]{1,80}$/;
 const missing=new Set(["","na","unknown","notprovided","notspecified"]);
 const variantValue=(value: string)=>{
@@ -132,10 +133,13 @@ function imageUrl(value: string) {
   } catch { return ""; }
 }
 
-function productFromImage(image: string) {
+function productFromImage(image: string, sortSwiftId="") {
   if (!image) return "";
   const url=new URL(image);
-  return url.hostname==="tcgplayer-cdn.tcgplayer.com" ? id(url.pathname.match(/^\/product\/(\d+)[_.]/)?.[1]??"") : "";
+  if (url.hostname==="tcgplayer-cdn.tcgplayer.com") return id(url.pathname.match(/^\/product\/(\d+)[_.]/)?.[1]??"");
+  // A SortSwift Market Data export repeats the Product ID in the card image path.
+  return sortSwiftId && url.hostname==="sortswift.nyc3.cdn.digitaloceanspaces.com" &&
+    url.pathname===`/cards/${sortSwiftId}.jpg` ? sortSwiftId : "";
 }
 
 export function sellerConfig(name: string, identifier: string): Seller {
@@ -190,11 +194,23 @@ function variantLabels(card: ManagementCard) {
     ? [matchLabel(card.condition),matchLabel(card.printing),matchLabel(card.language)] : null;
 }
 
+const variantDetails=["condition","printing","language"] as const;
+const metadataNumber=(card: ManagementCard)=>matchLabel(variantValue(card.number)).replace(/\s/g,"").replace(/(^|\/)0+(?=\d)/g,"$1");
+const metadataSets=(card: ManagementCard)=>[card.set,card.setCode??""].map(value=>matchLabel(variantValue(value))).filter(Boolean);
+
+function missingMetadataFields(card: ManagementCard) {
+  return [
+    ...(!metadataSets(card).length?["set"]:[]),
+    ...(!metadataNumber(card)?["card number"]:[]),
+    ...variantDetails.filter(field=>!card[field]),
+  ];
+}
+
 function metadataKeys(card: ManagementCard) {
   const variant=variantLabels(card);
-  const number=matchLabel(variantValue(card.number)).replace(/\s/g,"").replace(/(^|\/)0+(?=\d)/g,"$1");
+  const number=metadataNumber(card);
   if (!number || !variant) return [];
-  return [...new Set([card.set,card.setCode??""].map(value=>matchLabel(variantValue(value))).filter(Boolean))]
+  return [...new Set(metadataSets(card))]
     .map(set=>JSON.stringify([set,number,...variant]));
 }
 
@@ -204,15 +220,20 @@ function signature(card: ManagementCard) {
 }
 
 function headersFor(headers: string[]) {
-  const index=new Map(headers.map((header,position)=>[normalizeLabel(header),position]));
-  return (...aliases: string[])=>aliases.map(alias=>index.get(alias)).find(position=>position!==undefined)??-1;
+  const index=new Map<string,number[]>();
+  for (const [position,header] of headers.entries()) {
+    const key=normalizeLabel(header), positions=index.get(key);
+    if (positions) positions.push(position);
+    else index.set(key,[position]);
+  }
+  return (...aliases: string[])=>aliases.flatMap(alias=>index.get(alias)??[]);
 }
 
 export function parseManagementInventory(text: string, source: InventorySource): ParsedManagementInventory {
   const {headers,records}=parseCSV(text,{allowEmpty:true});
   const find=headersFor(headers);
   const sku=find("skuid","sku","tcgplayerskuid","tcgplayersku","marketplaceskuid","yourtcginternalid","productconditionid");
-  const product=find("productid","tcgplayerproductid","tcgplayerproducturl","tcgplayerurl","producturl");
+  const product=find("productid","tcgplayerproductid","tcgplayerproducturl","tcgplayerproductlink","tcgplayerurl","tcgplayerlink","producturl","productlink");
   const tcgId=find("tcgplayerid");
   const primaryQuantity=find("totalquantity","quantity","qty","inventoryquantity","inventoryqty","stock","owned","quantityowned");
   const addQuantity=find("addtoquantity");
@@ -226,34 +247,47 @@ export function parseManagementInventory(text: string, source: InventorySource):
   const condition=find("condition","cardcondition"), printing=find("printing","variant","foiltype","finish","version"), language=find("language","lang");
   const photo=find("photourl"), image=find("cdnimage","stockcdnimage","imageurl","image","pictureurl");
   const sellerId=find("sellerid","sellerkey","storekey"), sellerName=find("sellername","storename");
-  const marketplaceFormat=source==="seller" || addQuantity>=0 || product>=0 || find("tcgmarketplaceprice","totalquantity")>=0;
-  if (primaryQuantity<0 && (source==="seller" || addQuantity<0))
+  const sellerQuantityOrPrice=find("tcgmarketplaceprice","totalquantity");
+  const marketplaceFormat=source==="seller" || addQuantity.length>0 || product.length>0 || sellerQuantityOrPrice.length>0;
+  const sortSwiftMarketFormat=source==="sortswift" && !addQuantity.length && !sellerQuantityOrPrice.length &&
+    ["cdnimage","yourprice","marketprice","lowprice","midprice","highprice"].every(header=>find(header).length>0);
+  if (!primaryQuantity.length && (source==="seller" || !addQuantity.length))
     throw Error(source==="seller" ? "The Seller Portal CSV needs a Total Quantity column." : "The SortSwift CSV needs a quantity column.");
-  if (sku<0 && product<0 && tcgId<0 && name<0)
+  if (!sku.length && !product.length && !tcgId.length && !name.length)
     throw Error("Choose an inventory CSV with a card name, SKU ID, or Product ID column.");
   let duplicates=0, conflicts=0, invalidQuantities=0;
   const cards=new Map<string,ManagementCard>();
   const identity: SellerIdentity={name:"",id:""};
   for (const [position,row] of records.entries()) {
-    const cell=(index: number)=>trim(row[index]);
-    const idValue=cell(tcgId);
-    const skuId=id(cell(sku)) || ((sku<0 || source==="seller") && marketplaceFormat?id(idValue):"");
-    const productValue=cell(product);
-    const explicitProduct=productValue?productIdFrom(productValue):"";
-    const imageValue=imageUrl(cell(photo))||imageUrl(cell(image));
-    // Native SortSwift exports distinguish the Product ID and SKU in their own columns.
-    const nativeProduct=source==="sortswift" && sku>=0 && idValue ? productIdFrom(idValue) : "";
-    const productId=id(explicitProduct || nativeProduct) || productFromImage(imageValue);
+    function read<T>(columns: number[], parse: (value: string)=>T, empty: T): T {
+      for (const index of columns) {
+        const value=parse(trim(row[index]));
+        if (value!==empty) return value;
+      }
+      return empty;
+    }
+    const cell=(columns: number[])=>read(columns,variantValue,"");
+    const tcgSku=source==="seller" || (!sku.length && marketplaceFormat && !sortSwiftMarketFormat);
+    const skuId=read(sku,id,"") || (tcgSku?read(tcgId,id,""):"");
+    const explicitProduct=read(product,importedProductId,"");
+    const imageValue=read(photo,imageUrl,"")||read(image,imageUrl,"");
+    // Native SortSwift and Market Data exports use Product IDs in their TCGplayer Id column.
+    const nativeProduct=source==="sortswift" && (sku.length || sortSwiftMarketFormat) ? read(tcgId,importedProductId,"") : "";
+    const sortSwiftImageId=source==="sortswift" && !marketplaceFormat ? read(tcgId,id,"") : "";
+    const productId=explicitProduct || nativeProduct ||
+      read(tcgId,value=>/^\d+$/.test(value)?"":importedProductId(value),"") ||
+      read([...photo,...image],value=>productFromImage(imageUrl(value),sortSwiftImageId),"");
     const conditionValue=cell(condition);
     const variant=conditionValue.match(/^(.+?)\s*[-–]?\s+(?:\(\s*)?(reverse holo(?:foil)?|reverse foil|holo(?:foil)?|non[- ]?foil|foil etched|etched foil|foil|normal|1st edition|first edition|unlimited)\s*\)?$/i);
-    const rawQuantity=cell(primaryQuantity) || (source==="sortswift" ? cell(addQuantity) : "");
-    const theseMarketCents=moneyCents(cell(skuMarket));
+    const quantity=read(primaryQuantity,quantityFrom,null) ??
+      (source==="sortswift" && !cell(primaryQuantity) ? read(addQuantity,quantityFrom,null) : null);
+    const theseMarketCents=read(skuMarket,moneyCents,null);
     const rowCard: ManagementCard={
       key:"row:"+position,skuId,productId,name:cell(name),number:cell(number),set:cell(set),
       setCode:cell(setCode),rarity:cell(rarity),
       ...managementVariant(variant?.[1]??conditionValue,cell(printing)||variant?.[2]||"",cell(language)),
-      image:imageValue,quantity:quantityFrom(rawQuantity),listPrice:moneyCents(cell(sellerPrice)),
-      marketPrice:source==="seller"?(theseMarketCents??moneyCents(cell(market))):null,
+      image:imageValue,quantity,listPrice:read(sellerPrice,moneyCents,null),
+      marketPrice:source==="seller"?(theseMarketCents??read(market,moneyCents,null)):null,
       skuMarketPrice:false,
     };
     rowCard.skuMarketPrice=source==="seller" && theseMarketCents!==null && Boolean(skuId || variantKey(rowCard));
@@ -419,10 +453,11 @@ function byMetadata(cards: ManagementCard[]) {
 }
 
 function indexedCoverage(cards: ManagementCard[]) {
-  const products=new Map<string,{missingVariant: number; missingSku: number; missingBoth: number}>();
+  const products=new Map<string,{missingVariant: Set<string>; missingSku: boolean; missingBoth: Set<string>}>();
   const variants=new Set<string>();
   const skus=new Set<string>();
-  let withoutSku=0, withoutProduct=0, withoutEither=0, withoutMetadata=0, withoutProductOrMetadata=0, withoutIdentity=0;
+  const missingMetadata=new Set<string>();
+  let withoutSku=0, withoutProduct=0, withoutEither=0, withoutProductOrMetadata=0, withoutIdentity=0;
   for (const card of cards) {
     const variant=variantKey(card);
     if (!card.skuId) withoutSku++;
@@ -430,46 +465,54 @@ function indexedCoverage(cards: ManagementCard[]) {
     if (!card.productId) withoutProduct++;
     if (!card.skuId && !card.productId) withoutEither++;
     if (!metadataKeys(card).length) {
-      withoutMetadata++;
+      for (const field of missingMetadataFields(card)) missingMetadata.add(field);
       if (!card.productId) withoutProductOrMetadata++;
       if (!card.skuId && !card.productId) withoutIdentity++;
     }
     if (variant) variants.add(variant);
     if (!card.productId) continue;
-    const item=products.get(card.productId)??{missingVariant:0,missingSku:0,missingBoth:0};
-    if (!variant) item.missingVariant++;
-    if (!card.skuId) item.missingSku++;
-    if (!variant && !card.skuId) item.missingBoth++;
+    const item=products.get(card.productId)??{missingVariant:new Set<string>(),missingSku:false,missingBoth:new Set<string>()};
+    if (!variant) for (const field of variantDetails) {
+      if (card[field]) continue;
+      item.missingVariant.add(field);
+      if (!card.skuId) item.missingBoth.add(field);
+    }
+    item.missingSku ||= !card.skuId;
     products.set(card.productId,item);
   }
-  return {products,variants,skus,withoutSku,withoutProduct,withoutEither,withoutMetadata,withoutProductOrMetadata,withoutIdentity};
+  return {products,variants,skus,withoutSku,withoutProduct,withoutEither,missingMetadata,withoutProductOrMetadata,withoutIdentity};
 }
 
 function identityProblem(card: ManagementCard, against: ReturnType<typeof indexedCoverage>,
-  metadata: ReturnType<typeof byMetadata>, source: string) {
+  metadata: ReturnType<typeof byMetadata>, rowSource: string, source: string) {
   const variant=variantKey(card);
   if (against.skus.has(card.skuId) || against.variants.has(variant))
     return `${source} has a possible match. Check SKU IDs and duplicate rows for this variant.`;
   const keys=metadataKeys(card);
   if (keys.some(key=>card.productId?metadata.get(key)?.missingProduct:metadata.has(key)))
-    return `${source} has a possible match by set and card number. Check Product IDs and duplicate variants.`;
+    return `A possible match by set and card number is missing a Product ID in ${card.productId?source:rowSource}.`;
   const sameProduct=against.products.get(card.productId);
-  const productProblem=`${source} has this Product ID. Compare SKU ID, condition, printing, and language for this card in both sources.`;
-  const coverageProblem=`Some rows in ${source} lack identifiers needed to rule out a match. Check SKU ID, Product ID, and variant details.`;
   if (card.skuId) {
-    if (!card.productId) return against.withoutSku ? `Some rows in ${source} are missing a SKU ID. Check the SKU ID or add variant details to this row.` : "";
-    if (variant?sameProduct?.missingBoth:sameProduct?.missingSku) return productProblem;
-    return (keys.length?against.withoutIdentity:against.withoutEither) ? coverageProblem : "";
+    if (!card.productId) return against.withoutSku ? `Some rows in ${source} are missing a SKU ID.` : "";
+    if (variant && sameProduct?.missingBoth.size)
+      return `Rows with this Product ID in ${source} are missing SKU ID and ${[...sameProduct.missingBoth].join(", ")}.`;
+    if (!variant && sameProduct?.missingSku)
+      return `${source} has this Product ID without a SKU ID. This row in ${rowSource} is missing ${variantDetails.filter(field=>!card[field]).join(", ")}.`;
+    return (keys.length?against.withoutIdentity:against.withoutEither)
+      ? `Some rows in ${source} are missing both SKU ID and Product ID.` : "";
   }
   if (variant) {
-    if (sameProduct?.missingVariant) return productProblem;
-    return (keys.length?against.withoutProductOrMetadata:against.withoutProduct) ? coverageProblem : "";
+    if (sameProduct?.missingVariant.size)
+      return `Rows with this Product ID in ${source} are missing ${[...sameProduct.missingVariant].join(", ")}.`;
+    return (keys.length?against.withoutProductOrMetadata:against.withoutProduct)
+      ? `Some rows in ${source} are missing a Product ID.` : "";
   }
-  return !keys.length || against.withoutMetadata
-    ? `Check set, card number, condition, printing, and language in ${source} for a possible match.` : "";
+  if (!keys.length) return `This row in ${rowSource} is missing ${missingMetadataFields(card).join(", ")}.`;
+  return against.missingMetadata.size
+    ? `Some unmatched rows in ${source} are missing ${[...against.missingMetadata].join(", ")}.` : "";
 }
 
-const variantFields=["productId","condition","printing","language"] as const;
+const variantFields=["productId",...variantDetails] as const;
 function variantFieldDiffers(a: ManagementCard,b: ManagementCard,field: typeof variantFields[number]) {
   return Boolean(a[field] && b[field] && matchLabel(a[field])!==matchLabel(b[field]));
 }
@@ -625,9 +668,9 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
     const problem=rowComparisonProblem(left,sellerSource) || (!sellerMatches?sellerProblem:"");
     if (problem) add(left,null,"Unable to Verify",problem);
     else if (!left.skuId && !variantKey(left) && !metadataKeys(left).length)
-      add(left,null,"Unmatched Product","The TCGplayer row needs a SKU ID or enough card and variant details to identify it.");
+      add(left,null,"Unmatched Product",`This TCGplayer row is missing a SKU ID and ${missingMetadataFields(left).join(", ")}.`);
     else {
-      const note=ownedProblem || identityProblem(left,ownedCoverage,ownedMetadata,ownedSource);
+      const note=ownedProblem || identityProblem(left,ownedCoverage,ownedMetadata,sellerSource,ownedSource);
       add(left,null,note?"Unable to Verify":"Missing from SortSwift",note);
     }
   }
@@ -636,9 +679,9 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
     if (problem) add(null,right,"Unable to Verify",problem);
     else if (!right.skuId && !variantKey(right) && (!seller || !metadataKeys(right).length))
       add(null,right,"Unmatched Product",metadataKeys(right).length ? sellerProblem
-        : "The SortSwift row needs a SKU ID or enough card and variant details to identify it.");
+        : `This SortSwift row is missing a SKU ID and ${missingMetadataFields(right).join(", ")}.`);
     else {
-      const note=sellerProblem || identityProblem(right,listedCoverage,listedMetadata,sellerSource);
+      const note=sellerProblem || identityProblem(right,listedCoverage,listedMetadata,ownedSource,sellerSource);
       add(null,right,note?"Unable to Verify":"Missing from TCGplayer",note);
     }
   }

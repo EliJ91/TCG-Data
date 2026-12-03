@@ -69,6 +69,39 @@ test("falls back to an exact product variant and never matches by name or mismat
   }
 });
 
+test("reads Product IDs from SortSwift Market Data exports without treating them as SKUs",()=>{
+  const headers="Set,Set Code,Card Number,Name,Market Price,Condition,Language,Printing,Quantity,TCGplayer Id,CDN Image";
+  const image="https://sortswift.nyc3.cdn.digitaloceanspaces.com/cards/";
+  const owned=snapshot(headers+"\nSV07: Stellar Crown,SCR,165/142,Kofu,1.07,NM,EN,Holofoil,2,567467,"+image+"567467.jpg"+
+    "\nSV07: Stellar Crown,SCR,138/142,Kofu,0.19,NM,EN,Normal,1,567404,"+image+"567404.jpg"+
+    "\nTest Set,TS,001/142,Inconsistent ID,1,NM,EN,Normal,1,123,"+image+"124.jpg","sortswift");
+  assert.deepEqual(owned.cards.map(({productId,skuId})=>[productId,skuId]),[["567467",""],["567404",""],["",""]]);
+  const storefront=snapshot(listingHeader+"\n121,567467,Kofu,SV07: Stellar Crown,165/142,NM,Holofoil,EN,2,1,2,","seller");
+  assert.equal(compare(storefront,owned).find(row=>row.productId==="567467").status,"Matched");
+  assert.equal(management.missingOrUnverifiedInventoryIds(compare(null,owned),"productId").text,"567467, 567404");
+  assert.equal(snapshot(sortFormat+"\n567467,2,1","sortswift").cards[0].productId,"");
+
+  const fullMarketExport="Set,Set Code,Card Number,Name,Your Price,Market Price,Low Price,Mid Price,High Price,Condition,Language,Printing,Quantity,Remarks,TCGplayer Id,CDN Image,Tags";
+  const withoutImage=snapshot(fullMarketExport+"\nSV07: Stellar Crown,SCR,165/142,Kofu,1,1.07,.90,1.07,1.2,NM,EN,Holofoil,2,,567467,,","sortswift");
+  assert.deepEqual(withoutImage.cards.map(({productId,skuId})=>[productId,skuId]),[["567467",""]]);
+});
+
+test("all management CSV formats read populated aliases when a preferred field is empty or unusable",()=>{
+  const columns="Name,Product Name,Product ID,TCGplayer Product ID,SKU ID,Product Condition ID,Card Number,Number,Set Name,Set,Condition,Card Condition,Printing,Finish,Language,Lang,Total Quantity,Quantity,My Price,Listing Price";
+  for (const source of ["seller","sortswift"]) {
+    const saved=snapshot(columns+"\n,Test Card,invalid,501,invalid,121,,123,,Test Set,N/A,NM,,Holofoil,Unknown,EN,,0,invalid,0",source);
+    const [card]=saved.cards;
+    assert.equal(saved.invalidQuantities,0);
+    assert.deepEqual([card.name,card.productId,card.skuId,card.number,card.set,card.condition,card.printing,card.language,card.quantity,card.listPrice],
+      ["Test Card","501","121","123","Test Set","NM","Holofoil","English",0,0]);
+  }
+  const fromLink=snapshot(sortFormat+"\nhttps://www.tcgplayer.com/product/501,3,1","sortswift");
+  assert.equal(fromLink.cards[0].productId,"501");
+  const fromImage=snapshot("Name,TCGplayer Id,Quantity,Photo URL,CDN Image\nTest Card,501,1,https://images.example.test/user.png,https://sortswift.nyc3.cdn.digitaloceanspaces.com/cards/501.jpg","sortswift");
+  assert.equal(fromImage.cards[0].productId,"501");
+  assert.equal(fromImage.cards[0].image,"https://images.example.test/user.png");
+});
+
 test("never asserts a missing card against a partial, failed, conflicting or unavailable inventory",()=>{
   const owned=snapshot(sortFormat+"\n120,3,1.50","sortswift");
   const empty=snapshot("TCGplayer Id,Total Quantity","seller");
@@ -108,6 +141,14 @@ test("unverified comparisons name the source or fields that need checking",()=>{
   const differentSku=snapshot(nativeFormat+"\n501,122,Test Card,Set,1,NM,Normal,EN,2,,","sortswift");
   assert.match(compare(listed,differentSku)[0].comparisonNote,/SortSwift CSV has a possible match. Check SKU IDs/);
   assert.match(compare(listed,differentSku)[1].comparisonNote,/TCGplayer inventory has a possible match. Check SKU IDs/);
+
+  const withoutLanguage=snapshot(listingHeader+"\n121,501,Test Card,Set,1,NM,Normal,,2,1,2,","seller");
+  const withoutSku=snapshot(nativeFormat+"\n501,,Test Card,Set,1,NM,Normal,EN,2,,","sortswift");
+  assert.equal(compare(withoutLanguage,withoutSku).find(row=>row.key.startsWith("sortswift:")).comparisonNote,
+    "Rows with this Product ID in TCGplayer inventory are missing language.");
+  const metadataOnly=snapshot(nativeFormat+"\n,,Test Card,Set,1,NM,Normal,EN,2,,","sortswift");
+  assert.equal(compare(withoutLanguage,metadataOnly).find(row=>row.key.startsWith("sortswift:")).comparisonNote,
+    "Some unmatched rows in TCGplayer inventory are missing language.");
 });
 
 test("discrepancy ID lists keep one ID per eligible row and account for rows without an ID",()=>{
