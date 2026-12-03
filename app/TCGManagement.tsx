@@ -20,7 +20,6 @@ import {
 } from "../lib/tcg-management-view";
 import { refreshMarketplaceInventory } from "../lib/tcg-marketplace";
 import { marketplaceAuthorizedSellerKey } from "../lib/tcg-marketplace-page";
-import { refreshStorefrontPrices } from "../lib/tcgcsv-management";
 import { restoreSortSwiftCsv, restoreStorefrontSnapshot, uploadSortSwiftCsv, uploadStorefrontSnapshot } from "../lib/tcg-management-account";
 import { maxSortSwiftCsvBytes } from "../lib/sortswift-csv";
 import CardImagePreview, { type CardImage } from "./CardImagePreview";
@@ -34,7 +33,6 @@ import Modal from "./Modal";
 import WorkspaceNav from "./WorkspaceNav";
 import { AppBrand } from "./AppBrand";
 
-const emptyPrices={};
 const pageSizes=[25,50,100];
 const cardSections=[
   {key:"discrepancies",title:"Discrepancies",empty:"No missing or unverified cards."},
@@ -289,10 +287,8 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
         },
       });
       controller.signal.throwIfAborted();
-      setProgress({text:"Checking TCGCSV prices for your inventory sets…",completed:0,total:1});
-      const tcgcsv=await refreshStorefrontPrices(listed,workspace.listed?.tcgcsv,controller.signal);
       setProgress({text:"Saving TCGplayer inventory to your account…",completed:1,total:1});
-      const saved=await uploadStorefrontSnapshot({...listed,tcgcsv},workspace.listed?.storefrontRevision??null,{signal:controller.signal});
+      const saved=await uploadStorefrontSnapshot(listed,workspace.listed?.storefrontRevision??null,{signal:controller.signal});
       if (!saved) throw Error("The TCGplayer inventory could not be saved.");
       setWorkspace(current=>({...current,listed:saved,issues:{...current.issues,listed:undefined}}));
       setPages(firstPages);
@@ -335,14 +331,14 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
     }
   };
 
-  const {seller,listed,owned,market,catalog,view,issues}=workspace;
+  const {seller,listed,owned,view,issues}=workspace;
   const sellerMatches=Boolean(listed && sellerSnapshotMatches(seller,listed));
   const sellerFileMatches=sellerMatches && listed && !listed.marketplaceSellerKey ? checkSellerIdentity(seller,listed.identity) : false;
   const rows=useMemo(()=>compareManagement(
     listed && issues.listed ? {...listed,complete:false} : listed,
     owned && issues.owned ? {...owned,complete:false} : owned,
-    listed?.tcgcsv?emptyPrices:market?.prices??emptyPrices,catalog,sellerMatches,
-  ),[listed,owned,market,catalog,sellerMatches,issues.listed,issues.owned]);
+    sellerMatches,
+  ),[listed,owned,sellerMatches,issues.listed,issues.owned]);
   const totals=useMemo(()=>managementTotals(rows),[rows]);
   const facets=useMemo(()=>managementFilterValues(rows),[rows]);
   const deferredView=useDeferredValue(view);
@@ -359,9 +355,8 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
     return column?[column]:[];
   });
   const haveData=!!listed||!!owned;
-  const lastSellerPrice=sellerMatches && listed?.cards.some(card=>card.marketPrice!==null)?listed.importedAt:0;
-  const priceTimestamp=listed?.tcgcsv?listed.tcgcsv.publishedAt:Math.max(lastSellerPrice,market?.importedAt??0)||null;
-  const staleSource=(label: string, warning: string | undefined, source: ManagementInventory | object | null)=>
+  const priceTimestamp=sellerMatches && listed && listed.cards.some(card=>card.marketPrice!=null)?listed.importedAt:null;
+  const staleSource=(label: string, warning: string | undefined, source: ManagementInventory | null)=>
     warning && source ? <p className="banner notice" role="status">{label} may be outdated. The last import failed. {warning}</p> : null;
 
   return <div className="app-shell">
@@ -382,16 +377,14 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
         </div>
       </div>
       <p className="management-source-note muted">{marketplaceRefreshAllowed
-        ?"Refresh Inventory retrieves live Pokémon and Pokémon Japan listings for the configured Seller Key."
+        ?"Refresh Inventory retrieves Pokémon and Pokémon Japan listings and product-level market prices from TCGplayer."
         :"Live storefront refresh is awaiting TCGplayer’s permission."}</p>
       <dl className="management-sources" aria-label="Data sources">
         <div><dt>{listed?.marketplaceSellerKey || !listed?"Last Successful Refresh":"Saved TCGplayer snapshot"}</dt><dd>{date(listed?.importedAt??null)}</dd>
           {listed && <dd className="management-source-detail">{listed.filename} · {listed.marketplaceSellerKey
             ? sellerMatches?"Seller Key verified":"Previous Seller Key"
             : (listed.complete?"Complete export":"Partial or unconfirmed export")+(sellerFileMatches?" · Seller details match":" · Seller not verified")}</dd>}</div>
-        <div><dt>Market price refresh</dt><dd>{date(priceTimestamp)}</dd>
-          {listed?.tcgcsv && <dd className="management-source-detail">TCGCSV daily{listed.tcgcsv.incomplete?" · Some set prices are unavailable or older":""}</dd>}
-          {!listed?.tcgcsv && market && <dd className="management-source-detail">TCGCSV daily · {date(market.importedAt)}</dd>}</div>
+        <div><dt>Market price refresh</dt><dd>{date(priceTimestamp)}</dd></div>
         <div><dt>SortSwift CSV upload</dt><dd>{date(owned?.importedAt??null)}</dd>
           {owned && <dd className="management-source-detail">{owned.filename} · {owned.complete?"Complete export":"Partial or unconfirmed export"}{owned.csvRevision?" · Saved to account":""}</dd>}</div>
       </dl>
@@ -406,7 +399,6 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
       {listed && !sellerMatches && <p className="banner notice" role="status">This snapshot belongs to the previous seller configuration. Load inventory for the configured seller to verify the comparison.</p>}
       {staleSource("TCGplayer inventory",issues.listed,listed)}
       {staleSource("SortSwift inventory",issues.owned,owned)}
-      {staleSource("Daily market prices",issues.market,market)}
       {((listed?.conflicts??0)+(owned?.conflicts??0)+(listed?.invalidQuantities??0)+(owned?.invalidQuantities??0))>0 &&
         <p className="banner notice" role="status">Conflicting rows and invalid quantities are marked Unable to Verify. Missing claims are withheld for incomplete exports.</p>}
       {haveData ? <>
@@ -513,8 +505,8 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             </details>;
           })}
         </section>
-        <p className="management-source-note muted">{listed?.tcgcsv && "TCGCSV prices are matched by product and printing. "}
-          Market totals and price differences include listings with available prices. Missing cards are confirmed against complete snapshots.</p>
+        <p className="management-source-note muted">Market totals and price differences include listings with available prices.
+          Missing cards are confirmed against complete snapshots.</p>
       </> : loaded && !storageError && <p className="management-empty muted">{marketplaceRefreshAllowed
         ?"Refresh Inventory loads your storefront. Upload a SortSwift CSV to compare it."
         :"You can upload your SortSwift CSV now to prepare for a storefront comparison."}</p>}

@@ -10,8 +10,6 @@ export type ManagementCard = {
   number: string;
   set: string;
   setCode?: string;
-  priceCategory?: 3|85;
-  priceGroup?: number;
   rarity?: string;
   condition: string;
   printing: string;
@@ -44,13 +42,7 @@ export type ManagementInventory = ParsedManagementInventory & FileInfo & {
   storefrontRevision?: string;
   seller?: SellerIdentity;
   marketplaceSellerKey?: string;
-  tcgcsv?: {prices: DailyPrices; publishedAt: number|null; incomplete: boolean};
 };
-export type DailyPrice = {productId: string; printing: string; cents: number | null};
-export type DailyPrices = Record<string, DailyPrice[]>;
-export type MarketSnapshot = {prices: DailyPrices; importedAt: number; files: string[]};
-export type CatalogCard = {productId: string; name: string; number: string; image: string};
-export type Catalog = Record<string,CatalogCard>;
 
 const trim=(value: unknown)=>typeof value==="string" ? value.trim() : "";
 const normalized=(value: string)=>normalizeLabel(value.normalize("NFKD").replace(/\p{M}/gu,""));
@@ -321,79 +313,8 @@ export function parseManagementInventory(text: string, source: InventorySource):
   return {cards:inventory,identity,duplicates,conflicts,invalidQuantities};
 }
 
-function record(value: unknown): Record<string,unknown> | null {
-  return value && typeof value==="object" && !Array.isArray(value) ? value as Record<string,unknown> : null;
-}
-
-function providerRows(text: string) {
-  const raw=text.trimStart().replace(/^\uFEFF/,"");
-  if (raw.startsWith("{") || raw.startsWith("[")) {
-    const payload=record(JSON.parse(raw));
-    if (payload?.success!==true || !Array.isArray(payload.results))
-      throw Error("Choose a successful TCGCSV prices JSON file.");
-    return payload.results.map(value=>record(value)??{});
-  }
-  const {headers,records}=parseCSV(text,{allowEmpty:true});
-  return records.map(row=>Object.fromEntries(headers.map((header,index)=>[header,row[index]])));
-}
-
-function providerField(row: Record<string,unknown>, ...names: string[]) {
-  for (const [key,value] of Object.entries(row)) if (names.includes(normalizeLabel(key))) return value;
-}
-export function parseDailyMarketFile(text: string) {
-  const rows=providerRows(text);
-  const prices: DailyPrice[]=[];
-  const catalog=new Map<string,CatalogCard>();
-  for (const row of rows) {
-    const productId=id(String(providerField(row,"productid")??""));
-    if (!productId) continue;
-    const market=providerField(row,"marketprice");
-    if (market!==undefined) prices.push({productId,printing:labelVariant(trim(providerField(row,"subtypename","printing")),printingNames),cents:moneyCents(market)});
-    const name=trim(providerField(row,"name","productname"));
-    if (!name || catalog.has(productId)) continue;
-    const image=imageUrl(trim(providerField(row,"imageurl","image")));
-    const number=trim(providerField(row,"number","cardnumber","collectornumber","extnumber"));
-    catalog.set(productId,{productId,name,number,image});
-  }
-  if (!prices.length) throw Error("Choose a TCGCSV ProductsAndPrices.csv or prices JSON file with Product IDs and Market Price.");
-  return {prices,catalog:[...catalog.values()]};
-}
-
-export function parseTcgCsvPrices(value: unknown): DailyPrice[] {
-  const body=record(value);
-  if (body?.success!==true || !Array.isArray(body.results) || (Array.isArray(body.errors) && body.errors.length))
-    throw Error("TCGCSV returned an invalid price file.");
-  return body.results.flatMap(item=>{
-    const row=record(item);
-    const productId=id(String(row?.productId??""));
-    if (!productId || !row) return [];
-    return [{productId,printing:labelVariant(trim(row.subTypeName),printingNames),cents:moneyCents(row.marketPrice)}];
-  });
-}
-
-export function mergeDailyPrices(current: DailyPrices, entries: DailyPrice[]) {
-  const update=new Map<string,Map<string,DailyPrice>>();
-  for (const entry of entries) {
-    const variant=normalized(entry.printing);
-    let group=update.get(entry.productId);
-    if (!group) {
-      group=new Map();
-      update.set(entry.productId,group);
-    }
-    const prior=group.get(variant);
-    // Distinct values for one product and printing in the same refresh cannot be reconciled.
-    group.set(variant,prior && prior.cents!==entry.cents ? {...entry,cents:null} : entry);
-  }
-  const next={...current};
-  for (const [product,prices] of update) {
-    const unaffected=(current[product]??[]).filter(price=>!prices.has(normalized(price.printing)));
-    next[product]=[...unaffected,...prices.values()];
-  }
-  return next;
-}
-
 export type InventoryStatus = "Matched"|"Quantity Mismatch"|"Missing from TCGplayer"|"Missing from SortSwift"|"Unmatched Product"|"Unable to Verify";
-type PriceSource = "TCGplayer marketplace · Product"|"TCGplayer export · SKU"|"TCGplayer export · Product"|"TCGCSV daily · Product";
+type PriceSource = "TCGplayer marketplace · Product"|"TCGplayer export · SKU"|"TCGplayer export · Product";
 export type ManagementRow = {
   key: string;
   image: string;
@@ -535,17 +456,7 @@ function inventoryComparisonProblem(snapshot: ManagementInventory|null, source: 
   return "";
 }
 
-function dailyMarket(prices: DailyPrices, productId: string, printing: string) {
-  if (!productId) return null;
-  const entries=prices[productId]??[];
-  const match=printing ? entries.find(price=>normalized(price.printing)===normalized(printing)) : undefined;
-  if (match) return match.cents;
-  if (!printing && entries.length===1) return entries[0].cents;
-  return entries.find(price=>!price.printing)?.cents??null;
-}
-
-export function compareManagement(seller: ManagementInventory|null, sortswift: ManagementInventory|null,
-  daily: DailyPrices, catalog: Catalog, sellerMatches: boolean) {
+export function compareManagement(seller: ManagementInventory|null, sortswift: ManagementInventory|null, sellerMatches: boolean) {
   const listed=seller?.cards??[], owned=sortswift?.cards??[];
   const remainingListed=new Set(listed), remainingOwned=new Set(owned);
   const conflictedListed: ManagementCard[]=[], conflictedOwned: ManagementCard[]=[];
@@ -566,23 +477,15 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
     const listingKnown=Boolean(left && sellerMatches);
     const tcgQuantity=left?.quantity??(status==="Missing from TCGplayer" && !left?0:null);
     const sortQuantity=right?.quantity??(status==="Missing from SortSwift" && !right?0:null);
-    const pricesAvailable=status!=="Unable to Verify" || !left?.conflict;
-    const variantPrice=listingKnown && pricesAvailable && left?.skuMarketPrice ? left.marketPrice : null;
-    const marketplace=Boolean(seller?.marketplaceSellerKey && left);
-    const downloaded=listingKnown && pricesAvailable && seller?.tcgcsv
-      ? dailyMarket(seller.tcgcsv.prices,productId,printing):null;
-    const fallback=pricesAvailable && !marketplace ? dailyMarket(daily,productId,printing):null;
-    const sourcePrice=listingKnown && pricesAvailable && !(marketplace && seller?.tcgcsv) ? left?.marketPrice??null : null;
-    const marketPrice=downloaded??variantPrice??fallback??sourcePrice;
-    const priceSource=downloaded!==null?"TCGCSV daily · Product":variantPrice!==null?"TCGplayer export · SKU":fallback!==null?"TCGCSV daily · Product"
-      :sourcePrice===null?null:marketplace?"TCGplayer marketplace · Product":"TCGplayer export · Product";
+    const marketPrice=listingKnown && !left?.conflict ? left?.marketPrice??null : null;
+    const priceSource=marketPrice===null?null:seller?.marketplaceSellerKey?"TCGplayer marketplace · Product"
+      :left?.skuMarketPrice?"TCGplayer export · SKU":"TCGplayer export · Product";
     const listPrice=listingKnown?left?.listPrice??null:null;
     const priceDifference=listPrice!==null && marketPrice!==null?listPrice-marketPrice:null;
     const sortPrice=counterpart?.listPrice??null;
     const sortPriceDifference=matched && sellerMatches && listPrice!==null && sortPrice!==null?listPrice-sortPrice:null;
-    const metadata=productId?catalog[productId]:undefined;
-    const name=left?.name || counterpart?.name || metadata?.name || "";
-    const number=left?.number || counterpart?.number || metadata?.number || "";
+    const name=left?.name || counterpart?.name || "";
+    const number=left?.number || counterpart?.number || "";
     const set=left?.set || counterpart?.set || "";
     const setCode=left?.setCode || counterpart?.setCode || "";
     const rarity=left?.rarity || counterpart?.rarity || "";
@@ -592,7 +495,7 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
     const listingId=left?.listingId??"";
     results.push({
       key:(left?"seller:":"sortswift:")+(left?.key??right?.key),
-      image:left?.image || counterpart?.image || metadata?.image || (productId?"https://tcgplayer-cdn.tcgplayer.com/product/"+productId+"_200w.jpg":""),
+      image:left?.image || counterpart?.image || (productId?"https://tcgplayer-cdn.tcgplayer.com/product/"+productId+"_200w.jpg":""),
       name,number,set,setCode,rarity,condition,printing,language,skuId,productId,listingId,
       tcgQuantity,sortQuantity,quantityDifference:tcgQuantity!==null && sortQuantity!==null
         && status!=="Unable to Verify" ? sortQuantity-tcgQuantity:null,

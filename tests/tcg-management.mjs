@@ -17,8 +17,8 @@ function snapshot(text,source,complete=true) {
   return {...management.parseManagementInventory(text,source),filename:source+".csv",importedAt:stamp,complete,
     ...(source==="seller"?{seller:management.defaultSeller}:{})};
 }
-function compare(seller,owned,daily={},catalog={},sellerMatches=true) {
-  return management.compareManagement(seller,owned,daily,catalog,sellerMatches);
+function compare(seller,owned,sellerMatches=true) {
+  return management.compareManagement(seller,owned,sellerMatches);
 }
 const bySku=(rows,id)=>rows.find(row=>row.skuId===id);
 
@@ -108,7 +108,7 @@ test("never asserts a missing card against a partial, failed, conflicting or una
   assert.equal(compare(empty,owned)[0].status,"Missing from TCGplayer");
   assert.equal(compare(null,owned)[0].status,"Unable to Verify");
   assert.equal(compare({...empty,complete:false},owned)[0].status,"Unable to Verify");
-  assert.equal(compare(empty,owned,{},{},false)[0].status,"Unable to Verify");
+  assert.equal(compare(empty,owned,false)[0].status,"Unable to Verify");
   const invalid=snapshot("TCGplayer Id,Total Quantity\n121,invalid","seller");
   assert.equal(invalid.invalidQuantities,1);
   assert.equal(bySku(compare(invalid,owned),"120").status,"Unable to Verify");
@@ -130,7 +130,7 @@ test("unverified comparisons name the source or fields that need checking",()=>{
   assert.match(compare(listed,null)[0].comparisonNote,/SortSwift CSV has not been loaded/);
   assert.match(compare(null,owned)[0].comparisonNote,/TCGplayer inventory has not been loaded/);
   assert.match(compare(listed,{...owned,cards:[],complete:false})[0].comparisonNote,/SortSwift CSV needs a complete/);
-  assert.match(compare(listed,owned,{},{},false)[0].comparisonNote,/different seller/);
+  assert.match(compare(listed,owned,false)[0].comparisonNote,/different seller/);
 
   const invalid=snapshot(nativeFormat+"\n501,121,Test Card,Set,1,NM,Normal,EN,invalid,,","sortswift");
   assert.match(compare(listed,invalid)[0].comparisonNote,/invalid quantity in SortSwift CSV/);
@@ -174,29 +174,14 @@ test("discrepancy ID lists keep one ID per eligible row and account for rows wit
   assert.deepEqual(idList(rows.slice(-2),"productId"),{text:"",count:0,missing:0,unverified:0,withoutId:0,withOtherId:0});
 });
 
-test("reads TCGCSV combined exports and prices JSON and keeps unavailable prices distinct from zero",()=>{
-  const input="productId,name,imageUrl,extNumber,marketPrice,subTypeName\n501,Test Card,https://example.test/card.jpg,001,1,Normal\n501,Test Card,https://example.test/card.jpg,001,2,Reverse Holofoil";
-  const parsed=management.parseDailyMarketFile(input);
-  const daily=management.mergeDailyPrices({},parsed.prices);
-  assert.deepEqual(parsed.catalog,[{productId:"501",name:"Test Card",number:"001",image:"https://example.test/card.jpg"}]);
-  const json=management.parseDailyMarketFile(JSON.stringify({success:true,errors:[],results:[
-    {productId:502,marketPrice:1.25,subTypeName:"Normal"},
-    {productId:503,marketPrice:null,subTypeName:"Normal"},
-    {productId:504,marketPrice:0,subTypeName:"Normal"},
-  ]}));
-  assert.deepEqual(json.prices.map(price=>price.cents),[125,null,0]);
-  assert.throws(()=>management.parseDailyMarketFile("productId,name\n501,Test Card"),/TCGCSV/);
-  const all=management.mergeDailyPrices(daily,json.prices);
-  const newer=management.mergeDailyPrices(all,[{productId:"501",printing:"Normal",cents:125}]);
-  assert.deepEqual(newer["501"].map(entry=>entry.cents).sort((a,b)=>a-b),[125,200]);
+test("retains prices from legacy TCGplayer exports and keeps unavailable prices distinct from zero",()=>{
   const seller=snapshot(listingHeader+"\n"+
-    "121,501,Test Card,Test Set,001,NM,Reverse Holofoil,EN,4,1.50,,\n"+
+    "121,501,Test Card,Test Set,001,NM,Reverse Holofoil,EN,4,1.50,2.00,https://example.test/card.jpg\n"+
     "122,502,Other Card,Other Set,002,NM,Normal,EN,2,2.40,2.00,\n"+
     "123,503,No quote,Other Set,003,NM,Normal,EN,1,2.30,,\n"+
-    "124,504,Zero quote,Other Set,004,NM,Normal,EN,1,0,,","seller");
-  const catalog=Object.fromEntries(parsed.catalog.map(card=>[card.productId,card]));
-  const rows=compare(seller,null,all,catalog);
-  assert.equal(bySku(rows,"121").priceSource,"TCGCSV daily · Product");
+    "124,504,Zero quote,Other Set,004,NM,Normal,EN,1,0,0,","seller");
+  const rows=compare(seller,null);
+  assert.equal(bySku(rows,"121").priceSource,"TCGplayer export · SKU");
   assert.equal(bySku(rows,"121").marketPrice,200);
   assert.equal(bySku(rows,"121").image,"https://example.test/card.jpg");
   assert.equal(bySku(rows,"122").marketPrice,200);
@@ -307,13 +292,18 @@ test("uses product prices for totals and compares exact SKUs or fully matching c
   const owned=snapshot(columns+"\n10001,1,Test Card 1,Test Set,001/120,NM,Normal,English,4,1.25\n"+
     ",,Test Card 1,TS,1/120,NM,Reverse Holo,EN,1,3\n"+
     ",,Different variant,Japan Set,001/120,NM,Normal,English,2,1.5","sortswift");
-  const rows=compare(seller,owned,{"2":[{productId:"2",printing:"Normal",cents:500}]});
+  const legacy={...seller,tcgcsv:{prices:{
+    "1":[{productId:"1",printing:"Normal",cents:999},{productId:"1",printing:"Reverse Holofoil",cents:888}],
+    "2":[{productId:"2",printing:"Normal",cents:500}],
+  }}};
+  const rows=compare(legacy,owned);
   const first=rows.find(row=>row.listingId==="listing-1"), reverse=rows.find(row=>row.listingId==="listing-101");
   const japanese=rows.find(row=>row.listingId==="listing-2");
   assert.equal(first.status,"Quantity Mismatch");
   assert.equal(first.quantityDifference,2);
   assert.equal(first.sortPriceDifference,25);
   assert.equal(first.priceSource,"TCGplayer marketplace · Product");
+  assert.equal(first.marketPrice,200);
   assert.equal(first.priceDifference,-50);
   assert.equal(first.pricePercent,-25);
   assert.equal(first.listingValue,300);
