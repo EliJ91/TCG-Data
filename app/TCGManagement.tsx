@@ -56,7 +56,7 @@ const formatCount=(count: number|null)=>count===null?"—":number.format(count);
 function PriceCell({row,column}: {row: ManagementRow; column: "listPrice"|"marketPrice"|"priceDifference"|"pricePercent"}) {
   const value=row[column];
   if (column==="marketPrice") return value===null
-    ? <span className="muted" title="Market price unavailable">—</span>
+    ? <span className="muted" title="Market price unavailable for this printing">—</span>
     : <>{toMoney(value)}</>;
   const difference=column==="priceDifference"||column==="pricePercent";
   const color=value===null?"muted":difference && value>0?"management-positive":difference && value<0?"danger-text":undefined;
@@ -355,7 +355,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
     return column?[column]:[];
   });
   const haveData=!!listed||!!owned;
-  const priceTimestamp=sellerMatches && listed && listed.cards.some(card=>card.marketPrice!=null)?listed.importedAt:null;
+  const priceTimestamp=listed && rows.some(row=>row.marketPrice!==null)?listed.importedAt:null;
   const staleSource=(label: string, warning: string | undefined, source: ManagementInventory | null)=>
     warning && source ? <p className="banner notice" role="status">{label} may be outdated. The last import failed. {warning}</p> : null;
 
@@ -377,14 +377,15 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
         </div>
       </div>
       <p className="management-source-note muted">{marketplaceRefreshAllowed
-        ?"Refresh Inventory retrieves Pokémon and Pokémon Japan listings and product-level market prices from TCGplayer."
+        ?"Refresh Inventory retrieves Pokémon and Pokémon Japan listings from TCGplayer."
         :"Live storefront refresh is awaiting TCGplayer’s permission."}</p>
       <dl className="management-sources" aria-label="Data sources">
         <div><dt>{listed?.marketplaceSellerKey || !listed?"Last Successful Refresh":"Saved TCGplayer snapshot"}</dt><dd>{date(listed?.importedAt??null)}</dd>
           {listed && <dd className="management-source-detail">{listed.filename} · {listed.marketplaceSellerKey
             ? sellerMatches?"Seller Key verified":"Previous Seller Key"
             : (listed.complete?"Complete export":"Partial or unconfirmed export")+(sellerFileMatches?" · Seller details match":" · Seller not verified")}</dd>}</div>
-        <div><dt>Market price refresh</dt><dd>{date(priceTimestamp)}</dd></div>
+        <div><dt>Market price refresh</dt><dd>{date(priceTimestamp)}</dd>
+          {listed?.marketplaceSellerKey && <dd className="management-source-detail">The storefront search supplies product-level prices.</dd>}</div>
         <div><dt>SortSwift CSV upload</dt><dd>{date(owned?.importedAt??null)}</dd>
           {owned && <dd className="management-source-detail">{owned.filename} · {owned.complete?"Complete export":"Partial or unconfirmed export"}{owned.csvRevision?" · Saved to account":""}</dd>}</div>
       </dl>

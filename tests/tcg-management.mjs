@@ -40,7 +40,7 @@ test("reads the Seller Portal and both SortSwift formats without confusing SKU, 
   assert.equal(row.quantityDifference,3);
   assert.equal(row.priceDifference,-50);
   assert.equal(row.pricePercent,-25);
-  assert.equal(row.priceSource,"TCGplayer export · SKU");
+  assert.equal(row.marketPrice,200);
   assert.equal(row.image,"https://tcgplayer-cdn.tcgplayer.com/product/501_200w.jpg");
   assert.equal(compare(seller,native)[0].status,"Quantity Mismatch");
   const mixed=snapshot(listingHeader+"\n121,501,Test Card,Set,1,NM,Normal,EN,2,1,2,\n,501,Test Card,Set,1,NM,Normal,EN,2,1,2,","seller");
@@ -181,7 +181,6 @@ test("retains prices from legacy TCGplayer exports and keeps unavailable prices 
     "123,503,No quote,Other Set,003,NM,Normal,EN,1,2.30,,\n"+
     "124,504,Zero quote,Other Set,004,NM,Normal,EN,1,0,0,","seller");
   const rows=compare(seller,null);
-  assert.equal(bySku(rows,"121").priceSource,"TCGplayer export · SKU");
   assert.equal(bySku(rows,"121").marketPrice,200);
   assert.equal(bySku(rows,"121").image,"https://example.test/card.jpg");
   assert.equal(bySku(rows,"122").marketPrice,200);
@@ -283,7 +282,7 @@ test("requests separate English and Japanese product lines, paginates, and dedup
   assert.equal(management.sellerSnapshotMatches({...testSeller,marketplaceKey:"other"},inventory),false);
 });
 
-test("uses product prices for totals and compares exact SKUs or fully matching card metadata",async()=>{
+test("keeps storefront prices separate from verified market quotes and compares exact variants",async()=>{
   const seller=await refresh([
     page([storefrontProduct(1,{listings:[storefrontListing(1),storefrontListing(101,{printing:"Reverse Holofoil",quantity:1,sellerPrice:3})]})]),
     page([storefrontProduct(2,{setName:"Japan Set",setCode:"JS",marketPrice:0,listings:[storefrontListing(2,{language:"JP"})]})]),
@@ -292,7 +291,8 @@ test("uses product prices for totals and compares exact SKUs or fully matching c
   const owned=snapshot(columns+"\n10001,1,Test Card 1,Test Set,001/120,NM,Normal,English,4,1.25\n"+
     ",,Test Card 1,TS,1/120,NM,Reverse Holo,EN,1,3\n"+
     ",,Different variant,Japan Set,001/120,NM,Normal,English,2,1.5","sortswift");
-  const legacy={...seller,tcgcsv:{prices:{
+  assert(seller.cards.every(card=>card.marketPrice===null));
+  const legacy={...seller,cards:seller.cards.map(card=>({...card,marketPrice:200})),tcgcsv:{prices:{
     "1":[{productId:"1",printing:"Normal",cents:999},{productId:"1",printing:"Reverse Holofoil",cents:888}],
     "2":[{productId:"2",printing:"Normal",cents:500}],
   }}};
@@ -302,22 +302,21 @@ test("uses product prices for totals and compares exact SKUs or fully matching c
   assert.equal(first.status,"Quantity Mismatch");
   assert.equal(first.quantityDifference,2);
   assert.equal(first.sortPriceDifference,25);
-  assert.equal(first.priceSource,"TCGplayer marketplace · Product");
-  assert.equal(first.marketPrice,200);
-  assert.equal(first.priceDifference,-50);
-  assert.equal(first.pricePercent,-25);
+  assert.equal(first.marketPrice,null);
+  assert.equal(first.priceDifference,null);
+  assert.equal(first.pricePercent,null);
   assert.equal(first.listingValue,300);
-  assert.equal(first.marketValue,400);
+  assert.equal(first.marketValue,null);
   assert.equal(reverse.status,"Matched");
-  assert.equal(reverse.marketPrice,200);
+  assert.equal(reverse.marketPrice,null);
   assert.equal(reverse.rarity,"Rare");
   assert.equal(japanese.status,"Missing from SortSwift");
   assert.equal(japanese.marketPrice,null);
   assert.equal(japanese.pricePercent,null);
   assert.equal(rows.find(row=>row.name==="Different variant").status,"Missing from TCGplayer");
   assert.deepEqual(management.managementTotals(rows),{
-    products:2,listings:3,tcgQuantity:5,sortQuantity:7,listedValue:900,marketValue:600,difference:0,
-    above:1,below:1,discrepancies:3,missingTcg:1,missingSort:1,unverified:0,
+    products:2,listings:3,tcgQuantity:5,sortQuantity:7,listedValue:900,marketValue:null,difference:null,
+    above:0,below:0,discrepancies:3,missingTcg:1,missingSort:1,unverified:0,
   });
   const ambiguous=snapshot(columns+"\n,,A,TS,001/120,NM,Normal,EN,7,1\n,,B,Test Set,001/120,NM,Normal,EN,1,2","sortswift");
   const ambiguousRows=compare(seller,ambiguous);

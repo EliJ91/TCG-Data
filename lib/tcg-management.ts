@@ -314,7 +314,6 @@ export function parseManagementInventory(text: string, source: InventorySource):
 }
 
 export type InventoryStatus = "Matched"|"Quantity Mismatch"|"Missing from TCGplayer"|"Missing from SortSwift"|"Unmatched Product"|"Unable to Verify";
-type PriceSource = "TCGplayer marketplace · Product"|"TCGplayer export · SKU"|"TCGplayer export · Product";
 export type ManagementRow = {
   key: string;
   image: string;
@@ -334,7 +333,6 @@ export type ManagementRow = {
   quantityDifference: number | null;
   listPrice: number | null;
   marketPrice: number | null;
-  priceSource: PriceSource | null;
   priceDifference: number | null;
   pricePercent: number | null;
   shippingPrice: number | null;
@@ -477,9 +475,8 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
     const listingKnown=Boolean(left && sellerMatches);
     const tcgQuantity=left?.quantity??(status==="Missing from TCGplayer" && !left?0:null);
     const sortQuantity=right?.quantity??(status==="Missing from SortSwift" && !right?0:null);
-    const marketPrice=listingKnown && !left?.conflict ? left?.marketPrice??null : null;
-    const priceSource=marketPrice===null?null:seller?.marketplaceSellerKey?"TCGplayer marketplace · Product"
-      :left?.skuMarketPrice?"TCGplayer export · SKU":"TCGplayer export · Product";
+    const marketPrice=listingKnown && !left?.conflict && left?.skuMarketPrice && !seller?.marketplaceSellerKey
+      ? left.marketPrice : null;
     const listPrice=listingKnown?left?.listPrice??null:null;
     const priceDifference=listPrice!==null && marketPrice!==null?listPrice-marketPrice:null;
     const sortPrice=counterpart?.listPrice??null;
@@ -499,7 +496,7 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
       name,number,set,setCode,rarity,condition,printing,language,skuId,productId,listingId,
       tcgQuantity,sortQuantity,quantityDifference:tcgQuantity!==null && sortQuantity!==null
         && status!=="Unable to Verify" ? sortQuantity-tcgQuantity:null,
-      listPrice,marketPrice,priceSource,priceDifference,pricePercent:priceDifference!==null && marketPrice ? priceDifference/marketPrice*100:null,status,comparisonNote,
+      listPrice,marketPrice,priceDifference,pricePercent:priceDifference!==null && marketPrice ? priceDifference/marketPrice*100:null,status,comparisonNote,
       shippingPrice:left?.shippingPrice??null,sortPrice,sortPriceDifference,
       listingValue:listingKnown && listPrice!==null && tcgQuantity!==null?listPrice*tcgQuantity:null,
       marketValue:listingKnown && marketPrice!==null && tcgQuantity!==null?marketPrice*tcgQuantity:null,

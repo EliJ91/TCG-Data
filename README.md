@@ -46,7 +46,7 @@ The tournament CSV, last successful analysis, decklists and view settings are sa
 
 Each manual refresh requests at most 50 products per page, with one request active at a time and a pause of at least one second between requests. The browser enforces a 60-second cooldown across tabs after a refresh attempt. A 403 or 429 ends the refresh. When TCGplayer sends an accessible `Retry-After` header with a longer wait, the browser honors it.
 
-**Refresh Inventory** uses the TCGplayer product-level market price returned with each storefront product. Listings for that product share this price across printings, conditions and languages. The table shows prices as decimals and displays a dash when a price is unavailable. Prices are stored with the last successful storefront snapshot.
+TCGplayer's storefront search returns one market price per product. The market price column requires a quote for the listing's printing and displays a dash when one is unavailable.
 
 Matching uses exact SKUs first, then verified Product IDs with condition, printing, and language. Rows without product identifiers can match on an unambiguous set, collector number, printing, language, and condition. Confirmed missing rows require a complete opposing snapshot and sufficient identity coverage. Valuations multiply available prices by listed quantities, and overall differences use listings with both prices. Seller settings and column preferences are saved in this browser’s IndexedDB.
 
