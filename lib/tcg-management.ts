@@ -692,12 +692,16 @@ export function isInventoryDiscrepancy(status: InventoryStatus) {
   return status==="Quantity Mismatch" || status==="Missing from TCGplayer" || status==="Missing from SortSwift";
 }
 
+export function isMissingOrUnverified(status: InventoryStatus) {
+  return status!=="Matched" && status!=="Quantity Mismatch";
+}
+
 export function missingOrUnverifiedInventoryIds(rows: ManagementRow[], field: "productId" | "skuId") {
   const ids: string[]=[];
   const otherField=field==="productId"?"skuId":"productId";
   let missing=0, unverified=0, withoutId=0, withOtherId=0;
   for (const row of rows) {
-    if (row.status==="Matched" || row.status==="Quantity Mismatch") continue;
+    if (!isMissingOrUnverified(row.status)) continue;
     if (row.status==="Missing from TCGplayer" || row.status==="Missing from SortSwift") missing++;
     else unverified++;
     if (row[field]) ids.push(row[field]);

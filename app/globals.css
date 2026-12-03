@@ -1953,6 +1953,16 @@ tbody tr:last-child td {
 }
 .management-filters legend { margin-bottom: 5px; font-size: 13px; }
 .management-filters input { width: 100%; }
+.management-card-section + .management-card-section { border-top: 1px solid var(--line); }
+.management-card-section > summary {
+  padding: 15px 16px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.management-card-section[open] > summary { border-bottom: 1px solid var(--line); }
+.management-section-count { margin-inline-start: 12px; font-size: 13px; font-weight: 400; }
+.management-section-footer { justify-content: flex-end; }
+.management-table { min-height: 0; }
 .management-table table { min-width: max-content; }
 .management-table td, .management-table th { text-align: left; }
 .management-table td { height: 52px; }

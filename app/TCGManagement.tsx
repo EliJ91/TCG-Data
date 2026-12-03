@@ -5,7 +5,7 @@ import { Columns3, Copy, RefreshCw, Settings2, Upload } from "lucide-react";
 import { inventoryCacheScope } from "../lib/client-api";
 import { runImportWorker } from "../lib/import-client";
 import {
-  checkSellerIdentity, compareManagement, configuredMarketplaceSellerKey, managementTotals, marketplaceSellerKey,
+  checkSellerIdentity, compareManagement, configuredMarketplaceSellerKey, isMissingOrUnverified, managementTotals, marketplaceSellerKey,
   missingOrUnverifiedInventoryIds, sellerConfig, sellerSnapshotMatches,
   type ManagementInventory, type ManagementRow, type ParsedManagementInventory, type Seller,
 } from "../lib/tcg-management";
@@ -36,6 +36,11 @@ import { AppBrand } from "./AppBrand";
 
 const emptyPrices={};
 const pageSizes=[25,50,100];
+const cardSections=[
+  {key:"discrepancies",title:"Discrepancies",empty:"No missing or unverified cards."},
+  {key:"verified",title:"Verified cards",empty:"No verified cards."},
+] as const;
+const firstPages={discrepancies:1,verified:1};
 const filterLabels={set:"Set",condition:"Condition",language:"Language",printing:"Printing"};
 const priceColumns=new Set<ManagementColumn>(["listPrice","marketPrice","priceDifference","pricePercent","listingValue",
   "marketValue","shippingPrice","sortPrice","sortPriceDifference"]);
@@ -163,7 +168,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   const {openCardData,cardDataDialog}=useSavedCardData();
   const [workspace,setWorkspace]=useState<ManagementWorkspace>(emptyManagementWorkspace);
   const [loaded,setLoaded]=useState(false);
-  const [page,setPage]=useState(1);
+  const [pages,setPages]=useState(firstPages);
   const [dialog,setDialog]=useState<"owned"|"settings"|"columns"|"discrepancyIds"|null>(null);
   const [image,setImage]=useState<CardImage|null>(null);
   const [progress,setProgress]=useState<ImportProgress|null>(null);
@@ -240,7 +245,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   const changeView=(patch: Partial<ManagementView>, resetPage=true)=>{
     const next={...workspace.view,...patch};
     setWorkspace(current=>({...current,view:next}));
-    if (resetPage) setPage(1);
+    if (resetPage) setPages(firstPages);
     const key=scope();
     if (!key) return;
     viewWriter.current=viewWriter.current.then(()=>saveManagementPreference(key,"view",next)).catch(()=>{
@@ -290,7 +295,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
       const saved=await uploadStorefrontSnapshot({...listed,tcgcsv},workspace.listed?.storefrontRevision??null,{signal:controller.signal});
       if (!saved) throw Error("The TCGplayer inventory could not be saved.");
       setWorkspace(current=>({...current,listed:saved,issues:{...current.issues,listed:undefined}}));
-      setPage(1);
+      setPages(firstPages);
       setStatus("Refreshed "+formatCount(listed.cards.length)+" listings.");
     } catch (problem) {
       if (!controller.signal.aborted) setError(message(problem)+" Your previous inventory remains available.");
@@ -319,7 +324,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
         workspace.owned?.csvRevision??null);
       if (!stored) throw Error("The SortSwift CSV could not be saved.");
       setWorkspace(current=>({...current,owned:stored,issues:{...current.issues,owned:undefined}}));
-      setPage(1);
+      setPages(firstPages);
       setStatus("SortSwift CSV saved to your account.");
       setDialog(null);
     } catch (problem) {
@@ -342,9 +347,13 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   const facets=useMemo(()=>managementFilterValues(rows),[rows]);
   const deferredView=useDeferredValue(view);
   const filtered=useMemo(()=>filterManagementRows(rows,deferredView),[rows,deferredView]);
-  const pageCount=Math.max(1,Math.ceil(filtered.length/view.pageSize));
-  const currentPage=Math.min(page,pageCount);
-  const visible=filtered.slice((currentPage-1)*view.pageSize,currentPage*view.pageSize);
+  const sectionRows=useMemo(()=>{
+    const result={discrepancies:[] as ManagementRow[],verified:[] as ManagementRow[]};
+    for (const row of filtered) {
+      (isMissingOrUnverified(row.status)?result.discrepancies:result.verified).push(row);
+    }
+    return result;
+  },[filtered]);
   const columns=view.columns.flatMap(key=>{
     const column=managementColumns.find(candidate=>candidate.key===key);
     return column?[column]:[];
@@ -411,7 +420,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
           <div><dt>Overall price difference</dt><dd>{toSummaryMoney(totals.difference)}</dd></div>
           <div><dt>Listings above market</dt><dd>{formatCount(totals.above)}</dd></div>
           <div><dt>Listings below market</dt><dd>{formatCount(totals.below)}</dd></div>
-          <div><dt>Inventory discrepancies</dt><dd>{formatCount(totals.discrepancies)}</dd></div>
+          <div><dt>Missing or quantity mismatch</dt><dd>{formatCount(totals.discrepancies)}</dd></div>
           <div><dt>Missing from TCGplayer</dt><dd>{formatCount(totals.missingTcg)}</dd></div>
           <div><dt>Missing from SortSwift</dt><dd>{formatCount(totals.missingSort)}</dd></div>
           <div><dt>Unable to verify</dt><dd>{formatCount(totals.unverified)}</dd></div>
@@ -449,42 +458,60 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             </label>
             <label>Inventory status
               <select value={view.filters.comparison} onChange={event=>changeFilters({comparison:event.target.value as ManagementFilters["comparison"]})}>
-                <option value="">All statuses</option><option value="discrepancies">Inventory discrepancies</option>
+                <option value="">All statuses</option><option value="discrepancies">Missing or quantity mismatch</option>
                 <option value="missing-tcg">Missing from TCGplayer</option><option value="missing-sort">Missing from SortSwift</option>
                 <option value="price-discrepancies">SortSwift price discrepancies</option>
                 <option value="unverified">Unable to verify</option>
               </select>
             </label>
-          </div>
-          <div className="table-scroll management-table">
-            <table onContextMenu={showHeaderMenu}><thead><tr>{columns.map(({key,label})=><th key={key} scope="col"
-              aria-sort={view.sort===key?(view.descending?"descending":"ascending"):"none"}>
-              {key==="image"?label:<button type="button" onClick={()=>changeView({sort:key,descending:view.sort===key?!view.descending:false})}>{label}</button>}
-            </th>)}</tr></thead>
-            <tbody>{visible.map(row=><tr key={row.key}
-              onContextMenu={event=>showRowMenu(event,()=>openCardData(row),tcgPlayerCardUrl(row.productId,row.name))}>
-              {columns.map(({key})=><td key={key} className={priceColumns.has(key)?"management-money":undefined}
-              data-copy-value={key==="image"?row.image||undefined:
-                key==="status" && row.comparisonNote?`${row.status}\n${row.comparisonNote}`:undefined}
-              onClick={event=>showCellMenu(event,{
-                tcgListing:key==="status"?tcgPlayerListingUrl(row.productId):undefined,
-                viewImage:key==="image" && row.image?()=>setImage({src:row.image,name:row.name||"Card"}):undefined,
-              })}>
-              <ManagementCell row={row} column={key}/>
-            </td>)}</tr>)}</tbody></table>
-            {!visible.length && <p className="management-empty muted">{rows.length?"No cards match these filters.":"This comparison has no cards in stock."}</p>}
-          </div>
-          <div className="table-footer">
-            <div aria-live="polite"><strong>{formatCount(filtered.length)}</strong> rows</div>
-            <div className="pagination">
-              <label>Rows <select aria-label="Rows per page" value={view.pageSize} onChange={event=>changeView({pageSize:Number(event.target.value)})}>
+            <label>Rows per page
+              <select value={view.pageSize} onChange={event=>changeView({pageSize:Number(event.target.value)})}>
                 {pageSizes.map(size=><option key={size}>{size}</option>)}
-              </select></label>
-              <span>{currentPage} / {pageCount}</span>
-              <button className="button small-button" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>Previous</button>
-              <button className="button small-button" disabled={currentPage>=pageCount} onClick={()=>setPage(currentPage+1)}>Next</button>
-            </div>
+              </select>
+            </label>
           </div>
+          {cardSections.map(section=>{
+            const cards=sectionRows[section.key];
+            const pageCount=Math.max(1,Math.ceil(cards.length/view.pageSize));
+            const currentPage=Math.min(pages[section.key],pageCount);
+            const visible=cards.slice((currentPage-1)*view.pageSize,currentPage*view.pageSize);
+            const goToPage=(page: number)=>setPages(previous=>({...previous,[section.key]:page}));
+            return <details key={section.key} className="management-card-section" open>
+              <summary>
+                {section.title}
+                <span className="management-section-count muted" aria-live="polite">
+                  {formatCount(cards.length)} {cards.length===1?"card":"cards"}
+                </span>
+              </summary>
+              {visible.length ? <div className="table-scroll management-table">
+                <table aria-label={section.title} onContextMenu={showHeaderMenu}><thead><tr>{columns.map(({key,label})=><th key={key} scope="col"
+                  aria-sort={view.sort===key?(view.descending?"descending":"ascending"):"none"}>
+                  {key==="image"?label:<button type="button" onClick={()=>changeView({sort:key,descending:view.sort===key?!view.descending:false})}>{label}</button>}
+                </th>)}</tr></thead>
+                <tbody>{visible.map(row=><tr key={row.key}
+                  onContextMenu={event=>showRowMenu(event,()=>openCardData(row),tcgPlayerCardUrl(row.productId,row.name))}>
+                  {columns.map(({key})=><td key={key} className={priceColumns.has(key)?"management-money":undefined}
+                    data-copy-value={key==="image"?row.image||undefined:
+                      key==="status" && row.comparisonNote?`${row.status}\n${row.comparisonNote}`:undefined}
+                    onClick={event=>showCellMenu(event,{
+                      tcgListing:key==="status"?tcgPlayerListingUrl(row.productId):undefined,
+                      viewImage:key==="image" && row.image?()=>setImage({src:row.image,name:row.name||"Card"}):undefined,
+                    })}>
+                    <ManagementCell row={row} column={key}/>
+                  </td>)}
+                </tr>)}</tbody></table>
+              </div> : <p className="management-empty muted">
+                {filtered.length<rows.length?"No cards in this section match these filters.":section.empty}
+              </p>}
+              {pageCount>1 && <div className="table-footer management-section-footer">
+                <div className="pagination" aria-label={section.title+" pagination"}>
+                  <span>{currentPage} / {pageCount}</span>
+                  <button type="button" className="button small-button" disabled={currentPage<=1} onClick={()=>goToPage(currentPage-1)}>Previous</button>
+                  <button type="button" className="button small-button" disabled={currentPage>=pageCount} onClick={()=>goToPage(currentPage+1)}>Next</button>
+                </div>
+              </div>}
+            </details>;
+          })}
         </section>
         <p className="management-source-note muted">{listed?.tcgcsv && "TCGCSV prices are matched by product and printing. "}
           Market totals and price differences include listings with available prices. Missing cards are confirmed against complete snapshots.</p>
