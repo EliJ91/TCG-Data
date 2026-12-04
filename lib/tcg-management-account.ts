@@ -75,8 +75,8 @@ export async function restoreSortSwiftCsv(local: ManagementInventory | null, sig
 }
 
 export async function uploadStorefrontSnapshot(inventory: ManagementInventory, revision: string | null, options?: WriteOptions) {
-  const {cards,identity,seller,marketplaceSellerKey,duplicates,conflicts,invalidQuantities,filename,importedAt,complete}=inventory;
-  const snapshot={cards,identity,seller,marketplaceSellerKey,duplicates,conflicts,invalidQuantities,filename,importedAt,complete};
+  const {cards,identity,seller,marketplaceSellerKey,repeatedProducts,duplicates,conflicts,invalidQuantities,filename,importedAt,complete}=inventory;
+  const snapshot={cards,identity,seller,marketplaceSellerKey,repeatedProducts,duplicates,conflicts,invalidQuantities,filename,importedAt,complete};
   const saved=await uploadFile(storefrontPath,new Blob([JSON.stringify(snapshot)]),snapshot,revision,options);
   return saved?{...snapshot,storefrontRevision:saved.revision}:null;
 }

@@ -42,6 +42,7 @@ export type ManagementInventory = ParsedManagementInventory & FileInfo & {
   storefrontRevision?: string;
   seller?: SellerIdentity;
   marketplaceSellerKey?: string;
+  repeatedProducts?: {productId: string; variants: ManagementCard[]}[];
 };
 
 const trim=(value: unknown)=>typeof value==="string" ? value.trim() : "";
@@ -451,12 +452,21 @@ function inventoryComparisonProblem(snapshot: ManagementInventory|null, source: 
   if (!snapshot) return `${source} has not been loaded.`;
   if (snapshot.conflicts) return `${source} contains conflicting rows. Check duplicate entries before comparing missing cards.`;
   if (snapshot.invalidQuantities) return `${source} contains blank or invalid quantities.`;
+  if (snapshot.repeatedProducts?.length) return `${source} may be incomplete because TCGplayer repeated products during the refresh.`;
   if (!snapshot.complete) return `${source} needs a complete, current inventory to confirm a missing card.`;
   return "";
 }
 
 export function compareManagement(seller: ManagementInventory|null, sortswift: ManagementInventory|null, sellerMatches: boolean) {
-  const listed=seller?.cards??[], owned=sortswift?.cards??[];
+  const repeated=sellerMatches?seller?.repeatedProducts??[]:[];
+  const repeatIds=new Set(repeated.map(product=>product.productId));
+  const repeatVariants=repeated.flatMap(product=>product.variants);
+  const repeatSkus=new Set(repeatVariants.map(card=>card.skuId).filter(Boolean));
+  const repeatMetadata=new Set(repeatVariants.flatMap(metadataKeys));
+  const listed=seller?.cards??[];
+  const sortSwiftCards=sortswift?.cards??[];
+  const owned=repeatIds.size?sortSwiftCards.filter(card=>!repeatIds.has(card.productId) && !repeatSkus.has(card.skuId) &&
+    (card.productId || card.skuId || !metadataKeys(card).some(key=>repeatMetadata.has(key)))):sortSwiftCards;
   const remainingListed=new Set(listed), remainingOwned=new Set(owned);
   const conflictedListed: ManagementCard[]=[], conflictedOwned: ManagementCard[]=[];
   const results: ManagementRow[]=[];

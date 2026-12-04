@@ -136,13 +136,13 @@ export async function fetchMarketplaceInventory(seller: Seller, options: Refresh
   const sellerKey=marketplaceSellerKey(configuredMarketplaceSellerKey(seller));
   if (!sellerKey) throw Error("Enter your TCGplayer Seller Key in Settings before refreshing.");
 
-  const cards=new Map<string,ManagementCard>();
+  const fetchedCards: ManagementCard[]=[];
   const fetchedProducts=new Set<string>();
+  const repeatedIds=new Set<string>();
   const deadline=AbortSignal.any([options.signal,AbortSignal.timeout(120_000)]);
   const request=options.fetchPage??apiFetch;
   const wait=options.waitBetweenPages??(()=>new Promise<void>(resolve=>setTimeout(resolve,pageDelayMs)));
   let requests=0;
-  let duplicates=0;
   for (const productLine of productLines) {
     let total: number | null=null;
     let from=0;
@@ -177,25 +177,36 @@ export async function fetchMarketplaceInventory(seller: Seller, options: Refresh
         throw Error("Inventory exceeds the request limit for one refresh.");
       }
       for (const id of page.productIds) {
-        if (fetchedProducts.has(id)) throw Error("TCGplayer repeated a product during pagination.");
-        fetchedProducts.add(id);
+        if (fetchedProducts.has(id)) repeatedIds.add(id);
+        else fetchedProducts.add(id);
       }
-      for (const card of page.cards) {
-        const prior=cards.get(card.key);
-        if (prior) {
-          if (JSON.stringify(prior)!==JSON.stringify(card)) throw Error("TCGplayer returned conflicting data for listing "+card.listingId+".");
-          duplicates++;
-        } else {
-          if (cards.size>=maxListings) throw Error("TCGplayer exceeded the listing limit for one refresh.");
-          cards.set(card.key,card);
-        }
-      }
+      if (fetchedCards.length+page.cards.length>maxListings) throw Error("TCGplayer exceeded the listing limit for one refresh.");
+      fetchedCards.push(...page.cards);
       from+=page.productIds.length;
       options.onProgress({productLine,completed:from,total});
     } while (from<total);
   }
   deadline.throwIfAborted();
+
+  const cards=new Map<string,ManagementCard>();
+  const repeatedProducts=new Map<string,ManagementCard[]>();
+  let duplicates=0;
+  for (const card of fetchedCards) {
+    if (repeatedIds.has(card.productId)) {
+      const group=repeatedProducts.get(card.productId);
+      if (group) group.push(card);
+      else repeatedProducts.set(card.productId,[card]);
+      continue;
+    }
+    const prior=cards.get(card.key);
+    if (prior) {
+      if (JSON.stringify(prior)!==JSON.stringify(card)) throw Error("TCGplayer returned conflicting data for listing "+card.listingId+".");
+      duplicates++;
+    } else cards.set(card.key,card);
+  }
+
   const identity={name:seller.name,id:seller.id};
   return {cards:[...cards.values()],identity,seller:identity,marketplaceSellerKey:sellerKey,
-    duplicates,conflicts:0,invalidQuantities:0,filename:"TCGplayer storefront",importedAt:Date.now(),complete:true};
+    repeatedProducts:[...repeatedProducts].map(([productId,variants])=>({productId,variants})),
+    duplicates,conflicts:0,invalidQuantities:0,filename:"TCGplayer storefront",importedAt:Date.now(),complete:repeatedIds.size===0};
 }

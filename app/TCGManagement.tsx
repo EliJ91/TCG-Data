@@ -331,6 +331,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
 
   const {seller,listed,owned,view,issues}=workspace;
   const sellerMatches=Boolean(listed && sellerSnapshotMatches(seller,listed));
+  const repeatedProducts=sellerMatches?listed?.repeatedProducts??[]:[];
   const sellerFileMatches=sellerMatches && listed && !listed.marketplaceSellerKey ? checkSellerIdentity(seller,listed.identity) : false;
   const rows=useMemo(()=>compareManagement(
     listed && issues.listed ? {...listed,complete:false} : listed,
@@ -402,6 +403,11 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
       {listed && !sellerMatches && <p className="banner notice" role="status">This snapshot belongs to the previous seller configuration. Load inventory for the configured seller to verify the comparison.</p>}
       {staleSource("TCGplayer inventory",issues.listed,listed)}
       {staleSource("SortSwift inventory",issues.owned,owned)}
+      {repeatedProducts.length>0 && <section className="inventory-panel management-repeats" aria-labelledby="repeated-product-ids">
+        <h2 id="repeated-product-ids">Repeated Product IDs</h2>
+        <p className="muted">These IDs are excluded from the comparison. SortSwift-only cards may need another refresh to verify.</p>
+        <ul>{repeatedProducts.map(({productId})=><li key={productId}>{productId}</li>)}</ul>
+      </section>}
       {((listed?.conflicts??0)+(owned?.conflicts??0)+(listed?.invalidQuantities??0)+(owned?.invalidQuantities??0))>0 &&
         <p className="banner notice" role="status">Conflicting rows and invalid quantities are marked Unable to Verify. Missing claims are withheld for incomplete exports.</p>}
       {haveData ? <>

@@ -282,6 +282,36 @@ test("requests separate English and Japanese product lines, paginates, and dedup
   assert.equal(management.sellerSnapshotMatches({...testSeller,marketplaceKey:"other"},inventory),false);
 });
 
+test("excludes repeated Product IDs from both sides and still compares the unaffected inventory",async()=>{
+  const first=Array.from({length:50},(_,index)=>storefrontProduct(index+1,{customAttributes:{number:String(index+1)}}));
+  const repeated=storefrontProduct(1,{customAttributes:{number:"1"},listings:[storefrontListing(1,{quantity:5}),
+    storefrontListing(71,{printing:"Reverse Holofoil"})]});
+  const seller=await refresh([page(first,52),page([repeated,storefrontProduct(51)],52),page([storefrontProduct(52)])]);
+  assert.equal(seller.complete,false);
+  assert.equal(seller.cards.length,51);
+  assert.equal(seller.cards.some(card=>card.productId==="1"),false);
+  assert.deepEqual(seller.repeatedProducts.map(product=>product.productId),["1"]);
+  assert.deepEqual(seller.repeatedProducts[0].variants.map(card=>card.skuId),["10001","10001","10071"]);
+
+  const owned=snapshot([
+    "SKU ID,Product ID,Name,Set,Card Number,Condition,Printing,Language,Quantity",
+    ",1,Repeated Product,Test Set,1,NM,Normal,EN,1",
+    "10071,,Repeated SKU,,,,,,1",
+    ",,Repeated metadata,Test Set,1,NM,Reverse Holofoil,EN,1",
+    "10002,2,Matched,Test Set,2,NM,Normal,EN,2",
+    "10003,3,Different quantity,Test Set,3,NM,Normal,EN,4",
+    "10999,999,Unseen product,Test Set,999,NM,Normal,EN,1",
+  ].join("\n"),"sortswift");
+  const rows=compare(seller,owned);
+  assert.equal(rows.some(row=>row.productId==="1" || row.name.startsWith("Repeated")),false);
+  assert.equal(rows.find(row=>row.productId==="2").status,"Matched");
+  assert.equal(rows.find(row=>row.productId==="3").status,"Quantity Mismatch");
+  assert.equal(rows.find(row=>row.productId==="52").status,"Missing from SortSwift");
+  const unseen=rows.find(row=>row.productId==="999");
+  assert.equal(unseen.status,"Unable to Verify");
+  assert.match(unseen.comparisonNote,/TCGplayer repeated products/);
+});
+
 test("keeps storefront prices separate from verified market quotes and compares exact variants",async()=>{
   const seller=await refresh([
     page([storefrontProduct(1,{listings:[storefrontListing(1),storefrontListing(101,{printing:"Reverse Holofoil",quantity:1,sellerPrice:3})]})]),
@@ -342,7 +372,6 @@ test("blocks unpermitted live calls and rejects rate limits, wrong sellers and p
   await assert.rejects(refresh([Response.json({errors:["partial results"],results:[{results:[],totalResults:0}]})]),/incomplete/);
   await assert.rejects(refresh([page([storefrontProduct(1)],3)]),/incomplete/);
   const first=Array.from({length:50},(_,index)=>storefrontProduct(index+1));
-  await assert.rejects(refresh([page(first,51),page([first[0]],51)]),/repeated a product/);
   await assert.rejects(refresh([page(first,51),page([storefrontProduct(51),storefrontProduct(52)],52)]),/count changed/);
   await assert.rejects(refresh([page(first,5000)]),/request limit/);
   await assert.rejects(refresh([page([]),new Response(null,{status:503})]),/HTTP 503/);

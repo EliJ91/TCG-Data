@@ -1999,6 +1999,9 @@ tbody tr:last-child td {
   white-space: normal;
 }
 .management-empty { padding: 24px; }
+.management-repeats { padding: 16px; }
+.management-repeats h2 { margin: 0 0 6px; font-size: 1rem; }
+.management-repeats ul { display: flex; flex-wrap: wrap; gap: 8px 24px; max-height: 10rem; overflow: auto; margin-bottom: 0; padding-inline-start: 1.25rem; }
 .management-form { display: grid; gap: 16px; }
 .management-form fieldset {
   display: grid;
