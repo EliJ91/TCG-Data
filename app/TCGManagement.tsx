@@ -10,7 +10,7 @@ import {
   type ManagementIdField, type ManagementInventory, type ManagementRow, type ParsedManagementInventory, type Seller,
 } from "../lib/tcg-management";
 import {
-  emptyManagementWorkspace, readManagementWorkspace, saveManagementPreference,
+  emptyManagementWorkspace, readManagementWorkspace, saveManagementPreference, saveManagementReview,
   removeLegacyManagementCopies,
   type ManagementWorkspace,
 } from "../lib/tcg-management-cache";
@@ -36,12 +36,13 @@ import { AppBrand } from "./AppBrand";
 const pageSizes=[25,50,100];
 const productIdsButtonLabel="TCG Player IDs";
 const cardSections=[
+  {key:"repeated",title:"Repeated Product IDs",empty:"No repeated Product IDs."},
   {key:"discrepancies",title:"Discrepancies",empty:"No missing or unverified cards."},
   {key:"verified",title:"Verified cards",empty:"No verified cards."},
 ] as const;
 type CardSection = typeof cardSections[number];
 type IdDialog = {section: CardSection; field: ManagementIdField};
-const firstPages={discrepancies:1,verified:1};
+const firstPages={repeated:1,discrepancies:1,verified:1};
 const filterLabels={set:"Set",condition:"Condition",language:"Language",printing:"Printing"};
 const priceColumns=new Set<ManagementColumn>(["listPrice","marketPrice","priceDifference","pricePercent","listingValue",
   "marketValue","shippingPrice","sortPrice","sortPriceDifference"]);
@@ -55,6 +56,19 @@ const toSummaryMoney=(cents: number | null)=>cents===null?"—":summaryCurrency.
 const date=(time: number | null)=>time===null?"—":dateFormat.format(time);
 const message=(problem: unknown)=>problem instanceof Error?problem.message:String(problem);
 const formatCount=(count: number|null)=>count===null?"—":number.format(count);
+
+function discrepancyReviewKey(row: ManagementRow) {
+  return /:row:\d+$/.test(row.key)
+    ? [row.key,row.name,row.set,row.number,row.condition,row.printing,row.language]
+    : [row.key];
+}
+
+function ReviewCheckbox({checked,disabled,label,onChange}: {
+  checked: boolean; disabled: boolean; label: string; onChange: (checked: boolean)=>void;
+}) {
+  return <td className="checkbox-cell"><input type="checkbox" aria-label={label} checked={checked} disabled={disabled}
+    onChange={event=>onChange(event.target.checked)}/></td>;
+}
 
 function PriceCell({row,column}: {row: ManagementRow; column: "listPrice"|"marketPrice"|"priceDifference"|"pricePercent"}) {
   const value=row[column];
@@ -115,7 +129,7 @@ function SellerSettings({seller,error,onSave,onClose}: {
 }
 
 function SectionIdsDialog({section,field,rows,description,onClose}: IdDialog & {
-  rows: ManagementRow[]; description: string; onClose: ()=>void;
+  rows: Pick<ManagementRow,ManagementIdField>[]; description: string; onClose: ()=>void;
 }) {
   const [copyStatus,setCopyStatus]=useState("");
   const output=useRef<HTMLTextAreaElement>(null);
@@ -164,7 +178,8 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   const [workspace,setWorkspace]=useState<ManagementWorkspace>(emptyManagementWorkspace);
   const [loaded,setLoaded]=useState(false);
   const [pages,setPages]=useState(firstPages);
-  const [collapsed,setCollapsed]=useState({discrepancies:false,verified:false});
+  const [collapsed,setCollapsed]=useState({repeated:false,discrepancies:false,verified:false});
+  const [savingReviews,setSavingReviews]=useState<Set<string>>(()=>new Set());
   const [dialog,setDialog]=useState<"owned"|"settings"|"columns"|IdDialog|null>(null);
   const [image,setImage]=useState<CardImage|null>(null);
   const [progress,setProgress]=useState<ImportProgress|null>(null);
@@ -250,6 +265,30 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   };
   const changeFilters=(patch: Partial<ManagementFilters>)=>changeView({filters:{...workspace.view.filters,...patch}});
 
+  const changeReviewed=async (reviewKey: string, checked: boolean)=>{
+    const key=scope();
+    if (!key || savingReviews.has(reviewKey)) return;
+    setSavingReviews(current=>new Set(current).add(reviewKey));
+    try {
+      await saveManagementReview(key,reviewKey,checked);
+      if (scope()!==key) return;
+      setWorkspace(current=>{
+        const reviewed=new Set(current.reviewed);
+        if (checked) reviewed.add(reviewKey);
+        else reviewed.delete(reviewKey);
+        return {...current,reviewed:[...reviewed]};
+      });
+    } catch {
+      setError("Could not save the review checkbox in this browser.");
+    } finally {
+      setSavingReviews(current=>{
+        const next=new Set(current);
+        next.delete(reviewKey);
+        return next;
+      });
+    }
+  };
+
   const saveSeller=async (name: string, reference: string, marketplaceKey: string)=>{
     setDialogError("");
     try {
@@ -331,7 +370,9 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
 
   const {seller,listed,owned,view,issues}=workspace;
   const sellerMatches=Boolean(listed && sellerSnapshotMatches(seller,listed));
-  const repeatedProducts=sellerMatches?listed?.repeatedProducts??[]:[];
+  const repeatedProducts=useMemo(()=>sellerMatches?listed?.repeatedProducts??[]:[],[listed,sellerMatches]);
+  const reviewed=useMemo(()=>new Set(workspace.reviewed),[workspace.reviewed]);
+  const reviewSeller=configuredMarketplaceSellerKey(seller)||seller.id||seller.name;
   const sellerFileMatches=sellerMatches && listed && !listed.marketplaceSellerKey ? checkSellerIdentity(seller,listed.identity) : false;
   const rows=useMemo(()=>compareManagement(
     listed && issues.listed ? {...listed,complete:false} : listed,
@@ -340,12 +381,20 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   ),[listed,owned,sellerMatches,issues.listed,issues.owned]);
   const totals=useMemo(()=>managementTotals(rows),[rows]);
   const idDialog=dialog && typeof dialog==="object"?dialog:null;
-  const idRows=useMemo(()=>idDialog
-    ? rows.filter(row=>isMissingOrUnverified(row.status)===(idDialog.section.key==="discrepancies"))
-    : [],[rows,idDialog]);
+  const idRows=useMemo(()=>{
+    if (!idDialog) return [];
+    if (idDialog.section.key==="repeated") return repeatedProducts.map(({productId})=>({productId,sortSwiftSkuId:""}));
+    return rows.filter(row=>isMissingOrUnverified(row.status)===(idDialog.section.key==="discrepancies"));
+  },[rows,idDialog,repeatedProducts]);
   const facets=useMemo(()=>managementFilterValues(rows),[rows]);
   const deferredView=useDeferredValue(view);
   const filtered=useMemo(()=>filterManagementRows(rows,deferredView),[rows,deferredView]);
+  const visibleRepeats=useMemo(()=>{
+    const query=deferredView.filters.search.trim().toLowerCase();
+    if (!query) return repeatedProducts;
+    return repeatedProducts.filter(({productId,variants})=>productId.includes(query) || variants.some(card=>
+      [card.name,card.number,card.set,card.setCode,card.skuId,card.listingId].some(value=>value?.toLowerCase().includes(query))));
+  },[repeatedProducts,deferredView.filters.search]);
   const sectionRows=useMemo(()=>{
     const result={discrepancies:[] as ManagementRow[],verified:[] as ManagementRow[]};
     for (const row of filtered) {
@@ -403,11 +452,6 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
       {listed && !sellerMatches && <p className="banner notice" role="status">This snapshot belongs to the previous seller configuration. Load inventory for the configured seller to verify the comparison.</p>}
       {staleSource("TCGplayer inventory",issues.listed,listed)}
       {staleSource("SortSwift inventory",issues.owned,owned)}
-      {repeatedProducts.length>0 && <section className="inventory-panel management-repeats" aria-labelledby="repeated-product-ids">
-        <h2 id="repeated-product-ids">Repeated Product IDs</h2>
-        <p className="muted">These IDs are excluded from the comparison. SortSwift-only cards may need another refresh to verify.</p>
-        <ul>{repeatedProducts.map(({productId})=><li key={productId}>{productId}</li>)}</ul>
-      </section>}
       {((listed?.conflicts??0)+(owned?.conflicts??0)+(listed?.invalidQuantities??0)+(owned?.invalidQuantities??0))>0 &&
         <p className="banner notice" role="status">Conflicting rows and invalid quantities are marked Unable to Verify. Missing claims are withheld for incomplete exports.</p>}
       {haveData ? <>
@@ -471,10 +515,15 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             </label>
           </div>
           {cardSections.map(section=>{
-            const cards=sectionRows[section.key];
-            const pageCount=Math.max(1,Math.ceil(cards.length/view.pageSize));
+            const repeated=section.key==="repeated";
+            if (repeated && !repeatedProducts.length) return null;
+            const reviewable=section.key!=="verified";
+            const count=repeated?visibleRepeats.length:sectionRows[section.key].length;
+            const pageCount=Math.max(1,Math.ceil(count/view.pageSize));
             const currentPage=Math.min(pages[section.key],pageCount);
-            const visible=cards.slice((currentPage-1)*view.pageSize,currentPage*view.pageSize);
+            const start=(currentPage-1)*view.pageSize;
+            const end=currentPage*view.pageSize;
+            const visible=repeated?[]:sectionRows[section.key].slice(start,end);
             const goToPage=(page: number)=>setPages(previous=>({...previous,[section.key]:page}));
             const headingId="management-"+section.key+"-heading";
             const bodyId="management-"+section.key+"-cards";
@@ -487,37 +536,57 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
                     <ChevronDown size={16} aria-hidden="true"/>
                     <span id={headingId}>{section.title}</span>
                     <span className="management-section-count muted" aria-live="polite">
-                      {formatCount(cards.length)} {cards.length===1?"card":"cards"}
+                      {formatCount(count)} {count===1?"card":"cards"}
                     </span>
                   </button>
                 </h2>
                 <div className="management-section-actions">
                   <button type="button" className="button small-button" aria-haspopup="dialog"
                     onClick={()=>open({section,field:"productId"})}>{productIdsButtonLabel}</button>
-                  <button type="button" className="button small-button" aria-haspopup="dialog" aria-label={"SKU IDs for "+section.title}
-                    onClick={()=>open({section,field:"sortSwiftSkuId"})}>SKU IDs</button>
+                  {!repeated && <button type="button" className="button small-button" aria-haspopup="dialog" aria-label={"SKU IDs for "+section.title}
+                    onClick={()=>open({section,field:"sortSwiftSkuId"})}>SKU IDs</button>}
                 </div>
               </div>
               <div id={bodyId} className="management-section-body" hidden={!expanded}>
-                {visible.length ? <div className="table-scroll management-table">
-                  <table aria-label={section.title} onContextMenu={showHeaderMenu}><thead><tr>{columns.map(({key,label})=><th key={key} scope="col"
-                    aria-sort={view.sort===key?(view.descending?"descending":"ascending"):"none"}>
-                    {key==="image"?label:<button type="button" onClick={()=>changeView({sort:key,descending:view.sort===key?!view.descending:false})}>{label}</button>}
-                  </th>)}</tr></thead>
-                  <tbody>{visible.map(row=><tr key={row.key}
-                    onContextMenu={event=>showRowMenu(event,()=>openCardData(row),tcgPlayerCardUrl(row.productId,row.name))}>
-                    {columns.map(({key})=><td key={key} className={priceColumns.has(key)?"management-money":undefined}
-                      data-copy-value={key==="image"?row.image||undefined:
-                        key==="status" && row.comparisonNote?`${row.status}\n${row.comparisonNote}`:undefined}
-                      onClick={event=>showCellMenu(event,{
-                        tcgListing:key==="status"?tcgPlayerListingUrl(row.productId):undefined,
-                        viewImage:key==="image" && row.image?()=>setImage({src:row.image,name:row.name||"Card"}):undefined,
-                      })}>
-                      <ManagementCell row={row} column={key}/>
-                    </td>)}
-                  </tr>)}</tbody></table>
+                {count ? <div className="table-scroll management-table">
+                  <table aria-label={section.title} onContextMenu={showHeaderMenu}>
+                    <thead><tr>
+                      {reviewable && <th scope="col" className="checkbox-cell">Reviewed</th>}
+                      {repeated ? <><th scope="col">Card Name</th><th scope="col">Set</th><th scope="col">Card Number</th><th scope="col">Product ID</th></> :
+                        columns.map(({key,label})=><th key={key} scope="col" aria-sort={view.sort===key?(view.descending?"descending":"ascending"):"none"}>
+                          {key==="image"?label:<button type="button" onClick={()=>changeView({sort:key,descending:view.sort===key?!view.descending:false})}>{label}</button>}
+                        </th>)}
+                    </tr></thead>
+                    <tbody>{repeated ? visibleRepeats.slice(start,end).map(({productId,variants})=>{
+                      const card=variants[0];
+                      const reviewKey=JSON.stringify([reviewSeller,section.key,productId]);
+                      const checked=reviewed.has(reviewKey);
+                      return <tr key={productId} className={checked?"selected-row":undefined}>
+                        <ReviewCheckbox checked={checked} disabled={!ready || savingReviews.has(reviewKey)} label={"Reviewed repeated product "+productId}
+                          onChange={checked=>void changeReviewed(reviewKey,checked)}/>
+                        <td>{card?.name||"—"}</td><td>{card?.set||"—"}</td><td>{card?.number||"—"}</td><td>{productId}</td>
+                      </tr>;
+                    }) : visible.map(row=>{
+                      const reviewKey=JSON.stringify([reviewSeller,section.key,...discrepancyReviewKey(row)]);
+                      const checked=reviewable && reviewed.has(reviewKey);
+                      return <tr key={row.key} className={checked?"selected-row":undefined}
+                        onContextMenu={event=>showRowMenu(event,()=>openCardData(row),tcgPlayerCardUrl(row.productId,row.name))}>
+                        {reviewable && <ReviewCheckbox checked={checked} disabled={!ready || savingReviews.has(reviewKey)} label={"Reviewed discrepancy for "+(row.name||row.productId||row.key)}
+                          onChange={checked=>void changeReviewed(reviewKey,checked)}/>}
+                        {columns.map(({key})=><td key={key} className={priceColumns.has(key)?"management-money":undefined}
+                          data-copy-value={key==="image"?row.image||undefined:
+                            key==="status" && row.comparisonNote?`${row.status}\n${row.comparisonNote}`:undefined}
+                          onClick={event=>showCellMenu(event,{
+                            tcgListing:key==="status"?tcgPlayerListingUrl(row.productId):undefined,
+                            viewImage:key==="image" && row.image?()=>setImage({src:row.image,name:row.name||"Card"}):undefined,
+                          })}>
+                          <ManagementCell row={row} column={key}/>
+                        </td>)}
+                      </tr>;
+                    })}</tbody>
+                  </table>
                 </div> : <p className="management-empty muted">
-                  {filtered.length<rows.length?"No cards in this section match these filters.":section.empty}
+                  {(repeated?visibleRepeats.length<repeatedProducts.length:filtered.length<rows.length)?"No cards in this section match these filters.":section.empty}
                 </p>}
                 {pageCount>1 && <div className="table-footer management-section-footer">
                   <div className="pagination" aria-label={section.title+" pagination"}>
@@ -543,7 +612,8 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
       onChange={columns=>changeView({columns},false)} onReset={()=>changeView({columns:defaultManagementView.columns},false)}
       onClose={()=>setDialog(null)} onDone={()=>{void viewWriter.current.then(()=>setDialog(null));}}/>}
     {idDialog && <SectionIdsDialog {...idDialog} rows={idRows} onClose={()=>setDialog(null)}
-      description={idDialog.section.key==="discrepancies"
+      description={idDialog.section.key==="repeated" ? "Includes all Product IDs excluded from the comparison because they were repeated during the refresh."
+        : idDialog.section.key==="discrepancies"
         ? `${formatCount(totals.missingTcg+totals.missingSort)} missing · ${formatCount(totals.unverified)} unverified across the full comparison`
         : "Includes all verified cards."}/>}
     {dialog==="owned" &&

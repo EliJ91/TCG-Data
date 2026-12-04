@@ -609,7 +609,7 @@ export function isMissingOrUnverified(status: InventoryStatus) {
 
 export type ManagementIdField = "productId" | "sortSwiftSkuId";
 
-export function managementIdList(rows: ManagementRow[], field: ManagementIdField) {
+export function managementIdList(rows: Pick<ManagementRow,ManagementIdField>[], field: ManagementIdField) {
   const ids: string[]=[];
   const otherField=field==="productId"?"sortSwiftSkuId":"productId";
   let withOtherId=0;

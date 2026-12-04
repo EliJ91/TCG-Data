@@ -9,9 +9,10 @@ export type ManagementWorkspace = {
   owned: ManagementInventory | null;
   view: ManagementView;
   issues: Issues;
+  reviewed: string[];
 };
 export const emptyManagementWorkspace: ManagementWorkspace={
-  seller:defaultSeller,listed:null,owned:null,view:defaultManagementView,issues:{},
+  seller:defaultSeller,listed:null,owned:null,view:defaultManagementView,issues:{},reviewed:[],
 };
 
 function database() {
@@ -52,6 +53,20 @@ export async function readManagementWorkspace(scope: string): Promise<Management
 export async function saveManagementPreference<K extends "seller"|"view">(scope: string, key: K, value: ManagementWorkspace[K]) {
   return transact("readwrite",store=>{
     store.put(value,[scope,key]);
+    return ()=>undefined;
+  });
+}
+
+export async function saveManagementReview(scope: string, row: string, checked: boolean) {
+  return transact("readwrite",store=>{
+    const key=[scope,"reviewed"];
+    const request=store.get(key);
+    request.onsuccess=()=>{
+      const reviewed=new Set<string>(request.result??[]);
+      if (checked) reviewed.add(row);
+      else reviewed.delete(row);
+      store.put([...reviewed],key);
+    };
     return ()=>undefined;
   });
 }

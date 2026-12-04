@@ -48,6 +48,8 @@ Each manual refresh requests at most 50 products per page, with one request acti
 
 TCGplayer's storefront search returns one market price per product. The market price column requires a quote for the listing's printing and displays a dash when one is unavailable.
 
+Use **Reviewed** in the **Repeated Product IDs** and **Discrepancies** tables to tint a row green. Checkmarks are saved in this browser for the signed-in workspace and seller.
+
 Matching uses exact SKUs first, then verified Product IDs with condition, printing, and language. Rows without product identifiers can match on an unambiguous set, collector number, printing, language, and condition. Confirmed missing rows require a complete opposing snapshot and sufficient identity coverage. Valuations multiply available prices by listed quantities, and overall differences use listings with both prices. Seller settings and column preferences are saved in this browser’s IndexedDB.
 
 ## Hosting and privacy
