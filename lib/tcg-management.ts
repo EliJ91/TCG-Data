@@ -16,12 +16,7 @@ export type ManagementCard = {
   language: string;
   image: string;
   quantity: number | null;
-  listPrice: number | null;
-  marketPrice: number | null;
-  skuMarketPrice: boolean;
-  productMarketPrice?: number | null;
   listingId?: string;
-  shippingPrice?: number | null;
   conflict?: true;
 };
 export type Seller = {name: string; id: string; url: string; marketplaceKey?: string};
@@ -81,15 +76,6 @@ function labelVariant(value: string, names: Record<string,string>) {
   const present=variantValue(value);
   const key=normalized(present);
   return Object.hasOwn(names,key)?names[key]:present;
-}
-
-export function moneyCents(value: unknown) {
-  if (typeof value==="number" && !Number.isFinite(value)) return null;
-  const text=String(value??"").trim().replace(/^\$/,"").trim();
-  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(text)) return null;
-  const [whole,decimal=""]=text.replaceAll(",","").split(".");
-  const cents=Number(whole)*100+Number(decimal.slice(0,2).padEnd(2,"0"))+Number(Number(decimal[2]??0)>=5);
-  return Number.isSafeInteger(cents)?cents:null;
 }
 
 export function managementVariant(condition: string, printing: string, language: string) {
@@ -210,7 +196,7 @@ function metadataKeys(card: ManagementCard) {
 
 function signature(card: ManagementCard) {
   return JSON.stringify([card.productId,matchLabel(card.condition),matchLabel(card.printing),matchLabel(card.language),
-    card.quantity,card.listPrice,card.marketPrice,card.skuMarketPrice]);
+    card.quantity]);
 }
 
 function headersFor(headers: string[]) {
@@ -231,9 +217,6 @@ export function parseManagementInventory(text: string, source: InventorySource):
   const tcgId=find("tcgplayerid");
   const primaryQuantity=find("totalquantity","quantity","qty","inventoryquantity","inventoryqty","stock","owned","quantityowned");
   const addQuantity=find("addtoquantity");
-  const sellerPrice=find("tcgmarketplaceprice","myprice","listingprice","yourprice","price");
-  const skuMarket=find("tcgmarketprice","tcgplayerskumarketprice","skumarketprice");
-  const market=find("tcgplayermarketprice","marketprice");
   const name=find("productname","cardname","name","title");
   const number=find("cardnumber","collectornumber","number");
   const set=find("setname","set","expansionname","expansion","setcode");
@@ -241,9 +224,10 @@ export function parseManagementInventory(text: string, source: InventorySource):
   const condition=find("condition","cardcondition"), printing=find("printing","variant","foiltype","finish","version"), language=find("language","lang");
   const photo=find("photourl"), image=find("cdnimage","stockcdnimage","imageurl","image","pictureurl");
   const sellerId=find("sellerid","sellerkey","storekey"), sellerName=find("sellername","storename");
-  const sellerQuantityOrPrice=find("tcgmarketplaceprice","totalquantity");
-  const marketplaceFormat=source==="seller" || addQuantity.length>0 || product.length>0 || sellerQuantityOrPrice.length>0;
-  const sortSwiftMarketFormat=source==="sortswift" && !addQuantity.length && !sellerQuantityOrPrice.length &&
+  // Export headers distinguish whether the ambiguous TCGplayer Id is a product or SKU.
+  const sellerHeaders=find("tcgmarketplaceprice","totalquantity");
+  const marketplaceFormat=source==="seller" || addQuantity.length>0 || product.length>0 || sellerHeaders.length>0;
+  const sortSwiftMarketFormat=source==="sortswift" && !addQuantity.length && !sellerHeaders.length &&
     ["cdnimage","yourprice","marketprice","lowprice","midprice","highprice"].every(header=>find(header).length>0);
   if (!primaryQuantity.length && (source==="seller" || !addQuantity.length))
     throw Error(source==="seller" ? "The Seller Portal CSV needs a Total Quantity column." : "The SortSwift CSV needs a quantity column.");
@@ -275,16 +259,12 @@ export function parseManagementInventory(text: string, source: InventorySource):
     const variant=conditionValue.match(/^(.+?)\s*[-–]?\s+(?:\(\s*)?(reverse holo(?:foil)?|reverse foil|holo(?:foil)?|non[- ]?foil|foil etched|etched foil|foil|normal|1st edition|first edition|unlimited)\s*\)?$/i);
     const quantity=read(primaryQuantity,quantityFrom,null) ??
       (source==="sortswift" && !cell(primaryQuantity) ? read(addQuantity,quantityFrom,null) : null);
-    const theseMarketCents=read(skuMarket,moneyCents,null);
     const rowCard: ManagementCard={
       key:"row:"+position,skuId,productId,name:cell(name),number:cell(number),set:cell(set),
       setCode:cell(setCode),rarity:cell(rarity),
       ...managementVariant(variant?.[1]??conditionValue,cell(printing)||variant?.[2]||"",cell(language)),
-      image:imageValue,quantity,listPrice:read(sellerPrice,moneyCents,null),
-      marketPrice:source==="seller"?(theseMarketCents??read(market,moneyCents,null)):null,
-      skuMarketPrice:false,
+      image:imageValue,quantity,
     };
-    rowCard.skuMarketPrice=source==="seller" && theseMarketCents!==null && Boolean(skuId || variantKey(rowCard));
     if (rowCard.quantity===null) invalidQuantities++;
     const key=skuId ? "sku:"+skuId : variantKey(rowCard) || rowCard.key;
     rowCard.key=key;
@@ -293,7 +273,7 @@ export function parseManagementInventory(text: string, source: InventorySource):
     else if (!previous.conflict && signature(previous)===signature(rowCard)) duplicates++;
     else if (!previous.conflict) {
       conflicts++;
-      cards.set(key,{...previous,quantity:null,listPrice:null,marketPrice:null,conflict:true});
+      cards.set(key,{...previous,quantity:null,conflict:true});
     }
     if (source==="seller") {
       const next={id:cell(sellerId),name:cell(sellerName)};
@@ -309,7 +289,7 @@ export function parseManagementInventory(text: string, source: InventorySource):
     const variant=variantKey(card);
     if (!card.skuId && !card.conflict && variant && variantsWithSku.has(variant)) {
       conflicts++;
-      Object.assign(card,{quantity:null,listPrice:null,marketPrice:null,conflict:true});
+      Object.assign(card,{quantity:null,conflict:true});
     }
   }
   return {cards:inventory,identity,duplicates,conflicts,invalidQuantities};
@@ -334,16 +314,6 @@ export type ManagementRow = {
   tcgQuantity: number | null;
   sortQuantity: number | null;
   quantityDifference: number | null;
-  listPrice: number | null;
-  marketPrice: number | null;
-  marketPriceScope: "sku" | "product" | null;
-  priceDifference: number | null;
-  pricePercent: number | null;
-  shippingPrice: number | null;
-  sortPrice: number | null;
-  sortPriceDifference: number | null;
-  listingValue: number | null;
-  marketValue: number | null;
   status: InventoryStatus;
   comparisonNote: string;
   searchText: string;
@@ -485,19 +455,8 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
     const counterpart=matched || !left || !right ? right : null;
     const productId=left?.productId || counterpart?.productId || "";
     const printing=left?.printing || counterpart?.printing || "";
-    const listingKnown=Boolean(left && sellerMatches);
     const tcgQuantity=left?.quantity??(status==="Missing from TCGplayer" && !left?0:null);
     const sortQuantity=right?.quantity??(status==="Missing from SortSwift" && !right?0:null);
-    const verifiedMarketPrice=listingKnown && !left?.conflict && left?.skuMarketPrice && !seller?.marketplaceSellerKey
-      ? left.marketPrice : null;
-    const productMarketPrice=listingKnown && left && !left.conflict && seller?.marketplaceSellerKey
-      ? left.productMarketPrice ?? (!left.skuMarketPrice ? left.marketPrice : null) : null;
-    const marketPrice=verifiedMarketPrice??productMarketPrice;
-    const marketPriceScope=verifiedMarketPrice!==null?"sku":productMarketPrice!==null?"product":null;
-    const listPrice=listingKnown?left?.listPrice??null:null;
-    const priceDifference=listPrice!==null && verifiedMarketPrice!==null?listPrice-verifiedMarketPrice:null;
-    const sortPrice=counterpart?.listPrice??null;
-    const sortPriceDifference=matched && sellerMatches && listPrice!==null && sortPrice!==null?listPrice-sortPrice:null;
     const name=left?.name || counterpart?.name || "";
     const number=left?.number || counterpart?.number || "";
     const set=left?.set || counterpart?.set || "";
@@ -513,11 +472,7 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
       name,number,set,setCode,rarity,condition,printing,language,skuId,sortSwiftSkuId:right?.skuId??"",productId,listingId,
       tcgQuantity,sortQuantity,quantityDifference:tcgQuantity!==null && sortQuantity!==null
         && status!=="Unable to Verify" ? sortQuantity-tcgQuantity:null,
-      listPrice,marketPrice,marketPriceScope,priceDifference,
-      pricePercent:priceDifference!==null && verifiedMarketPrice ? priceDifference/verifiedMarketPrice*100:null,status,comparisonNote,
-      shippingPrice:left?.shippingPrice??null,sortPrice,sortPriceDifference,
-      listingValue:listingKnown && listPrice!==null && tcgQuantity!==null?listPrice*tcgQuantity:null,
-      marketValue:verifiedMarketPrice!==null && tcgQuantity!==null?verifiedMarketPrice*tcgQuantity:null,
+      status,comparisonNote,
       searchText:[name,number,set,setCode,rarity,condition,printing,language,skuId,productId,listingId].join(" ").toLowerCase(),
     });
   }
@@ -629,21 +584,15 @@ export function managementIdList(rows: Pick<ManagementRow,ManagementIdField>[], 
 
 export function managementTotals(rows: ManagementRow[]) {
   const products=new Set<string>();
-  const totals={products:0,listings:0,tcgQuantity:0,sortQuantity:0,listedValue:null as number|null,marketValue:null as number|null,
-    difference:null as number|null,above:0,below:0,discrepancies:0,missingTcg:0,missingSort:0,unverified:0};
+  const totals={listings:0,tcgQuantity:0,sortQuantity:0,discrepancies:0,missingTcg:0,missingSort:0,unverified:0};
   for (const row of rows) {
     const quantity=row.tcgQuantity??0;
-    if (quantity>0) totals.listings++;
+    if (quantity>0) {
+      totals.listings++;
+      if (row.productId) products.add(row.productId);
+    }
     totals.tcgQuantity+=quantity;
     totals.sortQuantity+=row.sortQuantity??0;
-    if (quantity>0) {
-      if (row.productId) products.add(row.productId);
-      if (row.listingValue!==null) totals.listedValue=(totals.listedValue??0)+row.listingValue;
-      if (row.marketValue!==null) totals.marketValue=(totals.marketValue??0)+row.marketValue;
-      if (row.priceDifference!==null) totals.difference=(totals.difference??0)+quantity*row.priceDifference;
-      if ((row.priceDifference??0)>0) totals.above++;
-      if ((row.priceDifference??0)<0) totals.below++;
-    }
     if (isInventoryDiscrepancy(row.status)) totals.discrepancies++;
     if (row.status==="Missing from TCGplayer") totals.missingTcg++;
     if (row.status==="Missing from SortSwift") totals.missingSort++;

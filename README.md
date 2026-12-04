@@ -46,11 +46,11 @@ The tournament CSV, last successful analysis, decklists and view settings are sa
 
 Each manual refresh requests at most 50 products per page, with one request active at a time and a pause of at least one second between requests. The browser enforces a 60-second cooldown across tabs after a refresh attempt. A 403 or 429 ends the refresh. When TCGplayer sends an accessible `Retry-After` header with a longer wait, the browser honors it.
 
-TCGplayer's storefront search returns one market price per product. The market price column shows this quote as **Product-level** when available. Price differences and market totals use verified SKU-level prices. When a filter hides rows, each section shows its visible and total counts.
+The inventory comparison uses identities and quantities. It ignores price fields in TCGplayer storefront responses and SortSwift CSVs. When a filter hides rows, each section shows its visible and total counts.
 
 Use **Reviewed** in the **Repeated Product IDs** and **Discrepancies** tables to tint a row green. Checkmarks are saved in this browser for the signed-in workspace and seller.
 
-Matching uses exact SKUs first, then verified Product IDs with condition, printing, and language. Rows without product identifiers can match on an unambiguous set, collector number, printing, language, and condition. Confirmed missing rows require a complete opposing snapshot and sufficient identity coverage. Valuations multiply available prices by listed quantities, and overall differences use listings with both prices. Seller settings and column preferences are saved in this browser’s IndexedDB.
+Matching uses exact SKUs first, then verified Product IDs with condition, printing, and language. Rows without product identifiers can match on an unambiguous set, collector number, printing, language, and condition. Confirmed missing rows require a complete opposing snapshot and sufficient identity coverage. Seller settings and column preferences are saved in this browser’s IndexedDB.
 
 ## Hosting and privacy
 

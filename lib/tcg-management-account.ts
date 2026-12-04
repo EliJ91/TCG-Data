@@ -1,6 +1,6 @@
 import { apiFetch } from "./client-api";
 import { runImportWorker } from "./import-client";
-import type { ManagementInventory, ParsedManagementInventory } from "./tcg-management";
+import type { ManagementCard, ManagementInventory, ParsedManagementInventory } from "./tcg-management";
 import { maxSortSwiftCsvBytes, maxSortSwiftCsvPayload, type SortSwiftCsvDownload, type SortSwiftCsvVersion } from "./sortswift-csv";
 
 const csvPath="/api/management/sortswift";
@@ -74,9 +74,19 @@ export async function restoreSortSwiftCsv(local: ManagementInventory | null, sig
   return migrated??await downloadSortSwiftCsv(signal);
 }
 
+function inventoryCard({key,skuId,productId,name,number,set,setCode,rarity,condition,printing,language,image,quantity,listingId,conflict}: ManagementCard): ManagementCard {
+  return {key,skuId,productId,name,number,set,setCode,rarity,condition,printing,language,image,quantity,listingId,conflict};
+}
+
+function storefrontSnapshot({cards,identity,seller,marketplaceSellerKey,repeatedProducts,duplicates,conflicts,invalidQuantities,filename,importedAt,complete}: ManagementInventory): ManagementInventory {
+  return {
+    cards:cards.map(inventoryCard),identity,seller,marketplaceSellerKey,duplicates,conflicts,invalidQuantities,filename,importedAt,complete,
+    repeatedProducts:repeatedProducts?.map(({productId,variants})=>({productId,variants:variants.map(inventoryCard)})),
+  };
+}
+
 export async function uploadStorefrontSnapshot(inventory: ManagementInventory, revision: string | null, options?: WriteOptions) {
-  const {cards,identity,seller,marketplaceSellerKey,repeatedProducts,duplicates,conflicts,invalidQuantities,filename,importedAt,complete}=inventory;
-  const snapshot={cards,identity,seller,marketplaceSellerKey,repeatedProducts,duplicates,conflicts,invalidQuantities,filename,importedAt,complete};
+  const snapshot=storefrontSnapshot(inventory);
   const saved=await uploadFile(storefrontPath,new Blob([JSON.stringify(snapshot)]),snapshot,revision,options);
   return saved?{...snapshot,storefrontRevision:saved.revision}:null;
 }
@@ -88,7 +98,7 @@ async function downloadStorefrontSnapshot(signal: AbortSignal) {
   if (!parsed || !Array.isArray(parsed.cards) || !Number.isFinite(parsed.importedAt) || !parsed.identity) {
     throw Error("The saved TCGplayer inventory is invalid.");
   }
-  return {...parsed,filename:saved.filename,complete:saved.complete,storefrontRevision:saved.revision};
+  return {...storefrontSnapshot(parsed),filename:saved.filename,complete:saved.complete,storefrontRevision:saved.revision};
 }
 
 export async function restoreStorefrontSnapshot(local: ManagementInventory|null, signal: AbortSignal) {

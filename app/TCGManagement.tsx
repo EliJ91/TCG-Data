@@ -44,15 +44,9 @@ type CardSection = typeof cardSections[number];
 type IdDialog = {section: CardSection; field: ManagementIdField};
 const firstPages={repeated:1,discrepancies:1,verified:1};
 const filterLabels={set:"Set",condition:"Condition",language:"Language",printing:"Printing"};
-const priceColumns=new Set<ManagementColumn>(["listPrice","marketPrice","priceDifference","pricePercent","listingValue",
-  "marketValue","shippingPrice","sortPrice","sortPriceDifference"]);
-const percent=new Intl.NumberFormat(undefined,{style:"percent",maximumFractionDigits:1});
 const number=new Intl.NumberFormat(undefined);
-const summaryCurrency=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 const dateFormat=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"});
 const imageColumn={key:"csv:Image",label:"Image",kind:"text"} as const;
-const toMoney=(cents: number | null)=>cents===null?"—":(cents/100).toFixed(2);
-const toSummaryMoney=(cents: number | null)=>cents===null?"—":summaryCurrency.format(cents/100);
 const date=(time: number | null)=>time===null?"—":dateFormat.format(time);
 const message=(problem: unknown)=>problem instanceof Error?problem.message:String(problem);
 const formatCount=(count: number|null)=>count===null?"—":number.format(count);
@@ -72,24 +66,9 @@ function ReviewCheckbox({checked,disabled,label,onChange}: {
   </td>;
 }
 
-function PriceCell({row,column}: {row: ManagementRow; column: "listPrice"|"marketPrice"|"priceDifference"|"pricePercent"}) {
-  const value=row[column];
-  if (column==="marketPrice") return value===null
-    ? <span className="muted" title="Market price unavailable">—</span>
-    : <>{toMoney(value)}{row.marketPriceScope==="product" && <span className="management-status-note small muted">Product-level</span>}</>;
-  const difference=column==="priceDifference"||column==="pricePercent";
-  const color=value===null?"muted":difference && value>0?"management-positive":difference && value<0?"danger-text":undefined;
-  const display=column==="pricePercent"?(value===null?"—":percent.format(value/100)):toMoney(value);
-  return <span className={color}>{display}</span>;
-}
-
 function ManagementCell({row,column}: {row: ManagementRow; column: ManagementColumn}) {
   if (column==="image") return <InventoryCell value={row.image||null} column={imageColumn} cardName={row.name||"Card"}/>;
   if (column==="name") return <button type="button" className="cell-card-name" aria-haspopup="menu">{row.name||"—"}</button>;
-  if (column==="marketPrice" || column==="listPrice" || column==="priceDifference" || column==="pricePercent")
-    return <PriceCell row={row} column={column}/>;
-  if (column==="listingValue" || column==="marketValue" || column==="shippingPrice" || column==="sortPrice" || column==="sortPriceDifference")
-    return toMoney(row[column]);
   if (column==="status") return <>
     <span className={"management-status "+(row.status==="Matched"?"management-positive":row.status.startsWith("Missing")||row.status==="Quantity Mismatch"?"management-discrepancy":"muted")}>{row.status}</span>
     {row.comparisonNote && <span className="management-status-note small muted">{row.comparisonNote}</span>}
@@ -405,7 +384,6 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
     return column?[column]:[];
   });
   const haveData=!!listed||!!owned;
-  const priceTimestamp=listed && rows.some(row=>row.marketPrice!==null)?listed.importedAt:null;
   const staleSource=(label: string, warning: string | undefined, source: ManagementInventory | null)=>
     warning && source ? <p className="banner notice" role="status">{label} may be outdated. The last import failed. {warning}</p> : null;
 
@@ -434,8 +412,6 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
           {listed && <dd className="management-source-detail">{listed.filename} · {listed.marketplaceSellerKey
             ? sellerMatches?"Seller Key verified":"Previous Seller Key"
             : (listed.complete?"Complete export":"Partial or unconfirmed export")+(sellerFileMatches?" · Seller details match":" · Seller not verified")}</dd>}</div>
-        <div><dt>Market price refresh</dt><dd>{date(priceTimestamp)}</dd>
-          {listed?.marketplaceSellerKey && <dd className="management-source-detail">Product-level prices are references. Price differences and market totals use SKU prices.</dd>}</div>
         <div><dt>SortSwift CSV upload</dt><dd>{date(owned?.importedAt??null)}</dd>
           {owned && <dd className="management-source-detail">{owned.filename} · {owned.complete?"Complete export":"Partial or unconfirmed export"}{owned.csvRevision?" · Saved to account":""}</dd>}</div>
       </dl>
@@ -458,11 +434,6 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
           <div><dt>Unique listings</dt><dd>{listed?formatCount(totals.listings):"—"}</dd></div>
           <div><dt>Total card quantity</dt><dd>{listed?formatCount(totals.tcgQuantity):"—"}</dd></div>
           <div><dt>SortSwift cards</dt><dd>{owned?formatCount(totals.sortQuantity):"—"}</dd></div>
-          <div><dt>Total listed inventory value</dt><dd>{toSummaryMoney(totals.listedValue)}</dd></div>
-          <div><dt>Total market inventory value</dt><dd>{toSummaryMoney(totals.marketValue)}</dd></div>
-          <div><dt>Overall price difference</dt><dd>{toSummaryMoney(totals.difference)}</dd></div>
-          <div><dt>Listings above market</dt><dd>{formatCount(totals.above)}</dd></div>
-          <div><dt>Listings below market</dt><dd>{formatCount(totals.below)}</dd></div>
           <div><dt>Missing or quantity mismatch</dt><dd>{formatCount(totals.discrepancies)}</dd></div>
           <div><dt>Missing from TCGplayer</dt><dd>{formatCount(totals.missingTcg)}</dd></div>
           <div><dt>Missing from SortSwift</dt><dd className="management-count-split">
@@ -490,22 +461,10 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
                   <option value={view.filters[field]}>{view.filters[field]}</option>}
                 {facets[index].map(value=><option key={value}>{value}</option>)}
               </select></label>)}
-            <fieldset><legend>My price range</legend>
-              <input type="number" min="0" step=".01" placeholder="Min" aria-label="Minimum listing price" value={view.filters.minimum}
-                onChange={event=>changeFilters({minimum:event.target.value})}/>
-              <input type="number" min="0" step=".01" placeholder="Max" aria-label="Maximum listing price" value={view.filters.maximum}
-                onChange={event=>changeFilters({maximum:event.target.value})}/>
-            </fieldset>
-            <label>Market comparison
-              <select value={view.filters.pricePosition} onChange={event=>changeFilters({pricePosition:event.target.value as ManagementFilters["pricePosition"]})}>
-                <option value="">All prices</option><option value="above">Above market</option><option value="below">Below market</option>
-              </select>
-            </label>
             <label>Inventory status
               <select value={view.filters.comparison} onChange={event=>changeFilters({comparison:event.target.value as ManagementFilters["comparison"]})}>
                 <option value="">All statuses</option><option value="discrepancies">Missing or quantity mismatch</option>
                 <option value="missing-tcg">Missing from TCGplayer</option><option value="missing-sort">Missing from SortSwift</option>
-                <option value="price-discrepancies">SortSwift price discrepancies</option>
                 <option value="unverified">Unable to verify</option>
               </select>
             </label>
@@ -576,9 +535,8 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
                         onContextMenu={event=>showRowMenu(event,()=>openCardData(row),tcgPlayerCardUrl(row.productId,row.name))}>
                         {reviewable && <ReviewCheckbox checked={checked} disabled={!ready || savingReviews.has(reviewKey)} label={"Reviewed discrepancy for "+(row.name||row.productId||row.key)}
                           onChange={checked=>void changeReviewed(reviewKey,checked)}/>}
-                        {columns.map(({key})=><td key={key} className={priceColumns.has(key)?"management-money":undefined}
+                        {columns.map(({key})=><td key={key}
                           data-copy-value={key==="image"?row.image||undefined:
-                            key==="marketPrice" && row.marketPrice!==null?toMoney(row.marketPrice):
                             key==="status" && row.comparisonNote?`${row.status}\n${row.comparisonNote}`:undefined}
                           onClick={event=>showCellMenu(event,{
                             tcgListing:key==="status"?tcgPlayerListingUrl(row.productId):undefined,
@@ -603,8 +561,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             </section>;
           })}
         </section>
-        <p className="management-source-note muted">Market totals and price differences include listings with available prices.
-          Missing cards are confirmed against complete snapshots.</p>
+        <p className="management-source-note muted">Missing cards are confirmed against complete snapshots.</p>
       </> : loaded && !storageError && <p className="management-empty muted">{marketplaceRefreshAllowed
         ?"Refresh Inventory loads your storefront. Upload a SortSwift CSV to compare it."
         :"You can upload your SortSwift CSV now to prepare for a storefront comparison."}</p>}

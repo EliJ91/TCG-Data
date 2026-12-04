@@ -38,9 +38,6 @@ test("reads the Seller Portal and both SortSwift formats without confusing SKU, 
   const row=compare(seller,marketplace)[0];
   assert.equal(row.status,"Quantity Mismatch");
   assert.equal(row.quantityDifference,3);
-  assert.equal(row.priceDifference,-50);
-  assert.equal(row.pricePercent,-25);
-  assert.equal(row.marketPrice,200);
   assert.equal(row.image,"https://tcgplayer-cdn.tcgplayer.com/product/501_200w.jpg");
   assert.equal(compare(seller,native)[0].status,"Quantity Mismatch");
   const mixed=snapshot(listingHeader+"\n121,501,Test Card,Set,1,NM,Normal,EN,2,1,2,\n,501,Test Card,Set,1,NM,Normal,EN,2,1,2,","seller");
@@ -92,8 +89,8 @@ test("all management CSV formats read populated aliases when a preferred field i
     const saved=snapshot(columns+"\n,Test Card,invalid,501,invalid,121,,123,,Test Set,N/A,NM,,Holofoil,Unknown,EN,,0,invalid,0",source);
     const [card]=saved.cards;
     assert.equal(saved.invalidQuantities,0);
-    assert.deepEqual([card.name,card.productId,card.skuId,card.number,card.set,card.condition,card.printing,card.language,card.quantity,card.listPrice],
-      ["Test Card","501","121","123","Test Set","NM","Holofoil","English",0,0]);
+    assert.deepEqual([card.name,card.productId,card.skuId,card.number,card.set,card.condition,card.printing,card.language,card.quantity],
+      ["Test Card","501","121","123","Test Set","NM","Holofoil","English",0]);
   }
   const fromLink=snapshot(sortFormat+"\nhttps://www.tcgplayer.com/product/501,3,1","sortswift");
   assert.equal(fromLink.cards[0].productId,"501");
@@ -173,32 +170,31 @@ test("both sections export one ID per row and use only imported SortSwift SKUs",
   assert.deepEqual(idList([],"productId"),{text:"",count:0,withoutId:0,withOtherId:0});
 });
 
-test("retains prices from legacy TCGplayer exports and keeps unavailable prices distinct from zero",()=>{
+test("ignores CSV prices when deduplicating inventory rows and comparing quantities",()=>{
   const seller=snapshot(listingHeader+"\n"+
     "121,501,Test Card,Test Set,001,NM,Reverse Holofoil,EN,4,1.50,2.00,https://example.test/card.jpg\n"+
+    "121,501,Test Card,Test Set,001,NM,Reverse Holofoil,EN,4,5.00,6.00,https://example.test/card.jpg\n"+
     "122,502,Other Card,Other Set,002,NM,Normal,EN,2,2.40,2.00,\n"+
-    "123,503,No quote,Other Set,003,NM,Normal,EN,1,2.30,,\n"+
-    "124,504,Zero quote,Other Set,004,NM,Normal,EN,1,0,0,","seller");
+    "123,503,Third Card,Other Set,003,NM,Normal,EN,1,2.30,,\n"+
+    "124,504,Fourth Card,Other Set,004,NM,Normal,EN,1,0,0,","seller");
+  const owned=snapshot(sortFormat+"\n121,4,123.45\n121,4,543.21","sortswift");
+  for (const source of [seller,owned]) {
+    assert.equal(source.duplicates,1);
+    assert.equal(source.conflicts,0);
+    assert(source.cards.every(card=>Object.keys(card).every(key=>!/price/i.test(key))));
+  }
+  assert.equal(bySku(compare(seller,owned),"121").status,"Matched");
   const rows=compare(seller,null);
-  assert.equal(bySku(rows,"121").marketPrice,200);
   assert.equal(bySku(rows,"121").image,"https://example.test/card.jpg");
-  assert.equal(bySku(rows,"122").marketPrice,200);
-  assert.equal(bySku(rows,"122").priceDifference,40);
-  assert.equal(bySku(rows,"123").marketPrice,null);
-  assert.equal(bySku(rows,"123").priceDifference,null);
-  assert.equal(bySku(rows,"124").marketPrice,0);
-  assert.equal(bySku(rows,"124").pricePercent,null);
   assert.deepEqual(management.managementTotals(rows),{
-    products:4,listings:4,tcgQuantity:8,sortQuantity:0,listedValue:1310,marketValue:1200,difference:-120,
-    above:1,below:1,discrepancies:0,missingTcg:0,missingSort:0,unverified:4,
+    products:4,listings:4,tcgQuantity:8,sortQuantity:0,discrepancies:0,missingTcg:0,missingSort:0,unverified:4,
   });
   const view=management.defaultManagementView;
   const filtered=patch=>management.filterManagementRows(rows,{...view,filters:{...view.filters,...patch}}).map(row=>row.skuId);
-  assert.deepEqual(filtered({search:"501",printing:"Reverse Holofoil",condition:"NM",set:"Test Set",language:"English",pricePosition:"below"}),["121"]);
-  assert.deepEqual(filtered({minimum:"2.30",maximum:"2.30"}),["123"]);
-  assert.deepEqual(filtered({pricePosition:"above"}),["122"]);
+  assert.deepEqual(filtered({search:"501",printing:"Reverse Holofoil",condition:"NM",set:"Test Set",language:"English"}),["121"]);
+  assert.deepEqual(filtered({search:"2.30"}),[]);
   assert.deepEqual(filtered({comparison:"missing-tcg"}),[]);
-  assert.deepEqual(management.filterManagementRows(rows,{...view,sort:"marketPrice",descending:true}).map(row=>row.skuId),["122","121","124","123"]);
+  assert.deepEqual(management.filterManagementRows(rows,{...view,sort:"tcgQuantity",descending:true}).map(row=>row.skuId),["121","122","124","123"]);
 });
 
 test("checks seller metadata and extracts recognized storefront identifiers",()=>{
@@ -250,7 +246,7 @@ const refresh=(responses,overrides={})=>management.fetchMarketplaceInventory(tes
 test("requests separate English and Japanese product lines, paginates, and deduplicates listing rows",async()=>{
   const first=Array.from({length:50},(_,index)=>storefrontProduct(index+1));
   const normal=storefrontListing(1);
-  first[0].listings=[normal,{...normal},storefrontListing(110,{printing:"Reverse Holofoil",sellerPrice:2.5,quantity:1})];
+  first[0].listings=[normal,{...normal,sellerPrice:9.5},storefrontListing(110,{printing:"Reverse Holofoil",sellerPrice:2.5,quantity:1})];
   const japanese=storefrontProduct(102,{productLineName:"Pokémon (Japan)",listings:[storefrontListing(102,{language:"JP"})]});
   const responses=[page(first,51),page([storefrontProduct(51)],51),page([japanese])];
   const seen=[],progress=[];
@@ -274,7 +270,6 @@ test("requests separate English and Japanese product lines, paginates, and dedup
   assert.equal(inventory.marketplaceSellerKey,testSeller.marketplaceKey);
   assert.equal(inventory.cards[0].quantity,2);
   assert.equal(inventory.cards[0].skuId,"10001");
-  assert.equal(inventory.cards[0].shippingPrice,75);
   assert.equal(inventory.cards[1].printing,"Reverse Holofoil");
   assert.equal(inventory.cards.at(-1).language,"Japanese");
   assert.equal(management.sellerSnapshotMatches({...testSeller,name:"Renamed"},inventory),true);
@@ -311,7 +306,7 @@ test("excludes repeated Product IDs from both sides and still compares the unaff
   assert.match(unseen.comparisonNote,/TCGplayer repeated products/);
 });
 
-test("shows product-level storefront references without using them as SKU market prices",async()=>{
+test("ignores storefront prices and preserves the comparison for saved snapshots with old price fields",async()=>{
   const seller=await refresh([
     page([storefrontProduct(1,{listings:[storefrontListing(1),storefrontListing(101,{printing:"Reverse Holofoil",quantity:1,sellerPrice:3})]})]),
     page([storefrontProduct(2,{setName:"Japan Set",setCode:"JS",marketPrice:0,listings:[storefrontListing(2,{language:"JP"})]})]),
@@ -320,51 +315,40 @@ test("shows product-level storefront references without using them as SKU market
   const owned=snapshot(columns+"\n10001,1,Test Card 1,Test Set,001/120,NM,Normal,English,4,1.25\n"+
     ",,Test Card 1,TS,1/120,NM,Reverse Holo,EN,1,3\n"+
     ",,Different variant,Japan Set,001/120,NM,Normal,English,2,1.5","sortswift");
-  assert(seller.cards.every(card=>card.marketPrice===null));
-  assert.deepEqual(seller.cards.map(card=>card.productMarketPrice),[200,200,null]);
-  const legacy={...seller,tcgcsv:{prices:{
-    "1":[{productId:"1",printing:"Normal",cents:999},{productId:"1",printing:"Reverse Holofoil",cents:888}],
-    "2":[{productId:"2",printing:"Normal",cents:500}],
-  }}};
+  assert(seller.cards.every(card=>Object.keys(card).every(key=>!/price/i.test(key))));
+  const legacy={...seller,cards:seller.cards.map(card=>({...card,listPrice:250,marketPrice:150,productMarketPrice:200}))};
   const rows=compare(legacy,owned);
+  assert.deepEqual(rows,compare(seller,owned));
+  assert(rows.every(row=>Object.keys(row).every(key=>!/price|value/i.test(key))));
   const first=rows.find(row=>row.listingId==="listing-1"), reverse=rows.find(row=>row.listingId==="listing-101");
   const japanese=rows.find(row=>row.listingId==="listing-2");
   assert.equal(first.status,"Quantity Mismatch");
   assert.equal(first.quantityDifference,2);
-  assert.equal(first.sortPriceDifference,25);
-  assert.equal(first.marketPrice,200);
-  assert.equal(first.marketPriceScope,"product");
-  assert.equal(first.priceDifference,null);
-  assert.equal(first.pricePercent,null);
-  assert.equal(first.listingValue,300);
-  assert.equal(first.marketValue,null);
   assert.equal(reverse.status,"Matched");
-  assert.equal(reverse.marketPrice,200);
-  assert.equal(reverse.marketPriceScope,"product");
   assert.equal(reverse.rarity,"Rare");
   assert.equal(japanese.status,"Missing from SortSwift");
-  assert.equal(japanese.marketPrice,null);
-  assert.equal(japanese.pricePercent,null);
   assert.equal(rows.find(row=>row.name==="Different variant").status,"Missing from TCGplayer");
   assert.deepEqual(management.managementTotals(rows),{
-    products:2,listings:3,tcgQuantity:5,sortQuantity:7,listedValue:900,marketValue:null,difference:null,
-    above:0,below:0,discrepancies:3,missingTcg:1,missingSort:1,unverified:0,
+    products:2,listings:3,tcgQuantity:5,sortQuantity:7,discrepancies:3,missingTcg:1,missingSort:1,unverified:0,
   });
-  const olderCard={...seller.cards[0],marketPrice:150};
-  delete olderCard.productMarketPrice;
-  const [older]=compare({...seller,cards:[olderCard]},null);
-  assert.equal(older.marketPrice,150);
-  assert.equal(older.marketPriceScope,"product");
-  assert.equal(older.marketValue,null);
-  assert(compare(seller,owned,false).every(row=>row.marketPrice===null));
   const ambiguous=snapshot(columns+"\n,,A,TS,001/120,NM,Normal,EN,7,1\n,,B,Test Set,001/120,NM,Normal,EN,1,2","sortswift");
   const ambiguousRows=compare(seller,ambiguous);
   assert.equal(ambiguousRows.find(row=>row.listingId==="listing-1").status,"Unable to Verify");
   assert(ambiguousRows.filter(row=>row.name==="A"||row.name==="B").every(row=>row.status==="Unable to Verify"));
-  const oldView={...management.defaultManagementView,columnVersion:undefined,columns:["name","listPrice"]};
+});
+
+test("restores saved inventory filters, column order and page size after removing prices",()=>{
+  const defaults=management.defaultManagementView;
+  const oldView={...defaults,columns:["productId","listPrice","name","marketValue"],sort:"marketPrice",descending:true,pageSize:25,
+    filters:{...defaults.filters,search:"Kofu",printing:"Holofoil",language:"Japanese",
+      minimum:"2.00",maximum:"4.00",pricePosition:"above",comparison:"price-discrepancies"}};
   const restored=management.restoreManagementView(oldView);
-  assert.deepEqual(restored.columns,["name","listPrice","rarity","listingValue","marketValue"]);
-  assert.deepEqual(management.restoreManagementView({...restored,columns:["name"]}).columns,["name"]);
+  assert.deepEqual(restored,{...defaults,columns:["productId","name"],pageSize:25,
+    filters:{...defaults.filters,search:"Kofu",printing:"Holofoil",language:"Japanese"}});
+  assert.deepEqual(management.restoreManagementView({...oldView,columns:["marketPrice"]}).columns,defaults.columns);
+  assert.deepEqual(management.restoreManagementView({...oldView,columnVersion:undefined}).columns,["productId","name","rarity"]);
+  const inventoryView={...restored,sort:"tcgQuantity",descending:true,filters:{...restored.filters,comparison:"missing-sort"}};
+  assert.deepEqual(management.restoreManagementView(inventoryView),inventoryView);
 });
 
 test("language filters hide Japanese discrepancies from the table while retaining the full count",()=>{

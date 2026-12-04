@@ -1902,8 +1902,8 @@ tbody tr:last-child td {
   overflow: hidden;
   background: var(--line);
 }
-.management-sources { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 18px; }
-.management-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 18px 0; }
+.management-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 18px; }
+.management-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 18px 0; }
 .management-sources > div, .management-metrics > div {
   min-width: 0;
   padding: 12px 14px;
@@ -1944,17 +1944,6 @@ tbody tr:last-child td {
 }
 .management-filters label { display: grid; gap: 5px; min-width: 0; font-size: 13px; }
 .management-filters select { width: 100%; }
-.management-filters fieldset {
-  display: grid;
-  grid-template-columns: repeat(2,minmax(0,1fr));
-  gap: 6px;
-  min-width: 0;
-  border: 0;
-  margin: 0;
-  padding: 0;
-}
-.management-filters legend { margin-bottom: 5px; font-size: 13px; }
-.management-filters input { width: 100%; }
 .management-card-section + .management-card-section { border-top: 1px solid var(--line); }
 .management-section-heading {
   display: flex;
@@ -1992,7 +1981,6 @@ tbody tr:last-child td {
 .management-review-cell { position: relative; }
 .management-review-cell label { position: absolute; inset: 0; display: flex; align-items: center; padding-inline: 19px 10px; cursor: pointer; }
 .management-review-cell label:has(input:disabled) { cursor: default; }
-.management-money { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .management-positive { color: var(--green); }
 .management-discrepancy { color: var(--danger); }
 .management-status { white-space: nowrap; }

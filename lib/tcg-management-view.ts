@@ -1,18 +1,16 @@
-import { numericFilterValue } from "./domain";
 import { isInventoryDiscrepancy, isMissingOrUnverified, type ManagementRow } from "./tcg-management";
 
 export const managementColumns=[
   {key:"image",label:"Card Image"},{key:"name",label:"Card Name"},{key:"number",label:"Card Number"},
   {key:"set",label:"Set"},{key:"rarity",label:"Rarity"},{key:"condition",label:"Condition"},{key:"printing",label:"Printing"},{key:"language",label:"Language"},
-  {key:"tcgQuantity",label:"Quantity"},{key:"listPrice",label:"My Price"},{key:"marketPrice",label:"TCGplayer Market Price"},
-  {key:"priceDifference",label:"Price Difference"},{key:"pricePercent",label:"Price Difference (%)"},
+  {key:"tcgQuantity",label:"Quantity"},
   {key:"sortQuantity",label:"SortSwift Quantity"},{key:"quantityDifference",label:"Quantity Discrepancy"},
-  {key:"listingValue",label:"Total Listing Value"},{key:"marketValue",label:"Total Market Value"},{key:"status",label:"Inventory Status"},
+  {key:"status",label:"Inventory Status"},
   {key:"skuId",label:"SKU ID"},{key:"productId",label:"Product ID"},{key:"listingId",label:"Listing ID"},
-  {key:"setCode",label:"Set Code"},{key:"shippingPrice",label:"Shipping Price"},
-  {key:"sortPrice",label:"SortSwift Price"},{key:"sortPriceDifference",label:"SortSwift Price Difference"},
+  {key:"setCode",label:"Set Code"},
 ] as const;
 export type ManagementColumn = typeof managementColumns[number]["key"];
+const inventoryStatuses=["","discrepancies","missing-tcg","missing-sort","unverified"] as const;
 
 export type ManagementFilters = {
   search: string;
@@ -20,13 +18,10 @@ export type ManagementFilters = {
   condition: string;
   language: string;
   printing: string;
-  minimum: string;
-  maximum: string;
-  pricePosition: "" | "above" | "below";
-  comparison: "" | "discrepancies" | "missing-tcg" | "missing-sort" | "price-discrepancies" | "unverified";
+  comparison: typeof inventoryStatuses[number];
 };
 export const emptyManagementFilters: ManagementFilters={
-  search:"",set:"",condition:"",language:"",printing:"",minimum:"",maximum:"",pricePosition:"",comparison:"",
+  search:"",set:"",condition:"",language:"",printing:"",comparison:"",
 };
 export type ManagementView = {
   filters: ManagementFilters;
@@ -36,16 +31,33 @@ export type ManagementView = {
   pageSize: number;
   columnVersion?: number;
 };
-const optionalColumns=new Set<ManagementColumn>(["listingId","setCode","shippingPrice","sortPrice","sortPriceDifference"]);
+const optionalColumns=new Set<ManagementColumn>(["listingId","setCode"]);
 export const defaultManagementView: ManagementView={
   filters:emptyManagementFilters,sort:"name",descending:false,
   columns:managementColumns.map(column=>column.key).filter(key=>!optionalColumns.has(key)),pageSize:50,columnVersion:1,
 };
 
-export function restoreManagementView(view: ManagementView) {
-  if (view.columnVersion===defaultManagementView.columnVersion) return view;
-  return {...view,columnVersion:defaultManagementView.columnVersion,
-    columns:[...new Set<ManagementColumn>([...view.columns,"rarity","listingValue","marketValue"])]};
+type StoredManagementView = Omit<ManagementView,"columns"|"filters"|"sort"> & {
+  columns: string[];
+  filters: Omit<ManagementFilters,"comparison"> & {comparison: string};
+  sort: string;
+};
+const columnKeys=new Set<string>(managementColumns.map(column=>column.key));
+const isColumn=(key: string): key is ManagementColumn=>columnKeys.has(key);
+
+export function restoreManagementView(view: StoredManagementView): ManagementView {
+  const savedColumns=view.columnVersion===defaultManagementView.columnVersion?view.columns:[...view.columns,"rarity"];
+  const columns=[...new Set(savedColumns.filter(isColumn))];
+  const {search,set,condition,language,printing,comparison}=view.filters;
+  const validSort=isColumn(view.sort)?view.sort:null;
+  return {
+    filters:{search,set,condition,language,printing,comparison:inventoryStatuses.find(status=>status===comparison)??""},
+    columns:columns.length?columns:defaultManagementView.columns,
+    sort:validSort??defaultManagementView.sort,
+    descending:validSort!==null && view.descending,
+    pageSize:view.pageSize,
+    columnVersion:defaultManagementView.columnVersion,
+  };
 }
 
 const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
@@ -63,19 +75,11 @@ export function managementSections(rows: ManagementRow[]) {
 export function filterManagementRows(rows: ManagementRow[], view: ManagementView) {
   const {filters,sort,descending}=view;
   const query=filters.search.trim().toLowerCase();
-  const lower=numericFilterValue(filters.minimum), upper=numericFilterValue(filters.maximum);
-  const minimum=lower===null?null:Math.round(lower*100);
-  const maximum=upper===null?null:Math.round(upper*100);
   const next=rows.filter(row=>{
     if (query && !row.searchText.includes(query)) return false;
     if (managementFacets.some(field=>filters[field] && filters[field]!==row[field])) return false;
-    if (minimum!==null && (row.listPrice===null || row.listPrice<minimum)) return false;
-    if (maximum!==null && (row.listPrice===null || row.listPrice>maximum)) return false;
-    if (filters.pricePosition==="above" && (row.priceDifference??0)<=0) return false;
-    if (filters.pricePosition==="below" && (row.priceDifference??0)>=0) return false;
     if (filters.comparison==="missing-tcg") return row.status==="Missing from TCGplayer";
     if (filters.comparison==="missing-sort") return row.status==="Missing from SortSwift";
-    if (filters.comparison==="price-discrepancies") return Boolean(row.sortPriceDifference);
     if (filters.comparison==="unverified") return row.status==="Unable to Verify" || row.status==="Unmatched Product";
     if (filters.comparison==="discrepancies") return isInventoryDiscrepancy(row.status);
     return true;
