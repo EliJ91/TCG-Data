@@ -57,6 +57,7 @@ function readMarketplacePage(payload: unknown, sellerKey: string, productLine: P
       throw Error("TCGplayer returned a product without verifiable storefront listings.");
     }
     productIds.push(productId);
+    const productMarketPrice=moneyCents(product.marketPrice)||null;
     for (const item of product.listings) {
       const listing=object(item);
       const listingId=text(listing?.listingId);
@@ -77,7 +78,7 @@ function readMarketplacePage(payload: unknown, sellerKey: string, productLine: P
         ...managementVariant(text(listing?.condition),text(listing?.printing),text(listing?.language)),
         quantity, listPrice:moneyCents(listing?.sellerPrice), shippingPrice:moneyCents(listing?.sellerShippingPrice),
         // The storefront result's marketPrice is aggregated at the product level.
-        marketPrice:null, skuMarketPrice:false, image:"",
+        marketPrice:null, skuMarketPrice:false, productMarketPrice, image:"",
       });
     }
   }

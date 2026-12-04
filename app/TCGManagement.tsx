@@ -5,7 +5,7 @@ import { ChevronDown, Columns3, Copy, RefreshCw, Settings2, Upload } from "lucid
 import { inventoryCacheScope } from "../lib/client-api";
 import { runImportWorker } from "../lib/import-client";
 import {
-  checkSellerIdentity, compareManagement, configuredMarketplaceSellerKey, isMissingOrUnverified, managementTotals, marketplaceSellerKey,
+  checkSellerIdentity, compareManagement, configuredMarketplaceSellerKey, managementTotals, marketplaceSellerKey,
   managementIdList, sellerConfig, sellerSnapshotMatches,
   type ManagementIdField, type ManagementInventory, type ManagementRow, type ParsedManagementInventory, type Seller,
 } from "../lib/tcg-management";
@@ -15,7 +15,7 @@ import {
   type ManagementWorkspace,
 } from "../lib/tcg-management-cache";
 import {
-  defaultManagementView, emptyManagementFilters, filterManagementRows, managementColumns, managementFacets, managementFilterValues,
+  defaultManagementView, emptyManagementFilters, filterManagementRows, managementColumns, managementFacets, managementFilterValues, managementSections,
   type ManagementColumn, type ManagementFilters, type ManagementView,
 } from "../lib/tcg-management-view";
 import { refreshMarketplaceInventory } from "../lib/tcg-marketplace";
@@ -75,8 +75,8 @@ function ReviewCheckbox({checked,disabled,label,onChange}: {
 function PriceCell({row,column}: {row: ManagementRow; column: "listPrice"|"marketPrice"|"priceDifference"|"pricePercent"}) {
   const value=row[column];
   if (column==="marketPrice") return value===null
-    ? <span className="muted" title="Market price unavailable for this printing">—</span>
-    : <>{toMoney(value)}</>;
+    ? <span className="muted" title="Market price unavailable">—</span>
+    : <>{toMoney(value)}{row.marketPriceScope==="product" && <span className="management-status-note small muted">Product-level</span>}</>;
   const difference=column==="priceDifference"||column==="pricePercent";
   const color=value===null?"muted":difference && value>0?"management-positive":difference && value<0?"danger-text":undefined;
   const display=column==="pricePercent"?(value===null?"—":percent.format(value/100)):toMoney(value);
@@ -382,12 +382,13 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
     sellerMatches,
   ),[listed,owned,sellerMatches,issues.listed,issues.owned]);
   const totals=useMemo(()=>managementTotals(rows),[rows]);
+  const allSections=useMemo(()=>managementSections(rows),[rows]);
   const idDialog=dialog && typeof dialog==="object"?dialog:null;
   const idRows=useMemo(()=>{
     if (!idDialog) return [];
     if (idDialog.section.key==="repeated") return repeatedProducts.map(({productId})=>({productId,sortSwiftSkuId:""}));
-    return rows.filter(row=>isMissingOrUnverified(row.status)===(idDialog.section.key==="discrepancies"));
-  },[rows,idDialog,repeatedProducts]);
+    return allSections[idDialog.section.key];
+  },[allSections,idDialog,repeatedProducts]);
   const facets=useMemo(()=>managementFilterValues(rows),[rows]);
   const deferredView=useDeferredValue(view);
   const filtered=useMemo(()=>filterManagementRows(rows,deferredView),[rows,deferredView]);
@@ -397,13 +398,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
     return repeatedProducts.filter(({productId,variants})=>productId.includes(query) || variants.some(card=>
       [card.name,card.number,card.set,card.setCode,card.skuId,card.listingId].some(value=>value?.toLowerCase().includes(query))));
   },[repeatedProducts,deferredView.filters.search]);
-  const sectionRows=useMemo(()=>{
-    const result={discrepancies:[] as ManagementRow[],verified:[] as ManagementRow[]};
-    for (const row of filtered) {
-      (isMissingOrUnverified(row.status)?result.discrepancies:result.verified).push(row);
-    }
-    return result;
-  },[filtered]);
+  const sectionRows=useMemo(()=>managementSections(filtered),[filtered]);
   const columns=view.columns.flatMap(key=>{
     const column=managementColumns.find(candidate=>candidate.key===key);
     return column?[column]:[];
@@ -439,7 +434,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             ? sellerMatches?"Seller Key verified":"Previous Seller Key"
             : (listed.complete?"Complete export":"Partial or unconfirmed export")+(sellerFileMatches?" · Seller details match":" · Seller not verified")}</dd>}</div>
         <div><dt>Market price refresh</dt><dd>{date(priceTimestamp)}</dd>
-          {listed?.marketplaceSellerKey && <dd className="management-source-detail">The storefront search supplies product-level prices.</dd>}</div>
+          {listed?.marketplaceSellerKey && <dd className="management-source-detail">Product-level prices are references. Price differences and market totals use SKU prices.</dd>}</div>
         <div><dt>SortSwift CSV upload</dt><dd>{date(owned?.importedAt??null)}</dd>
           {owned && <dd className="management-source-detail">{owned.filename} · {owned.complete?"Complete export":"Partial or unconfirmed export"}{owned.csvRevision?" · Saved to account":""}</dd>}</div>
       </dl>
@@ -521,6 +516,8 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             if (repeated && !repeatedProducts.length) return null;
             const reviewable=section.key!=="verified";
             const count=repeated?visibleRepeats.length:sectionRows[section.key].length;
+            const total=repeated?repeatedProducts.length:allSections[section.key].length;
+            const hiddenByFilters=count<total;
             const pageCount=Math.max(1,Math.ceil(count/view.pageSize));
             const currentPage=Math.min(pages[section.key],pageCount);
             const start=(currentPage-1)*view.pageSize;
@@ -538,7 +535,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
                     <ChevronDown size={16} aria-hidden="true"/>
                     <span id={headingId}>{section.title}</span>
                     <span className="management-section-count muted" aria-live="polite">
-                      {formatCount(count)} {count===1?"card":"cards"}
+                      {hiddenByFilters ? `${formatCount(count)} of ${formatCount(total)}` : formatCount(count)} {total===1?"card":"cards"}
                     </span>
                   </button>
                 </h2>
@@ -577,6 +574,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
                           onChange={checked=>void changeReviewed(reviewKey,checked)}/>}
                         {columns.map(({key})=><td key={key} className={priceColumns.has(key)?"management-money":undefined}
                           data-copy-value={key==="image"?row.image||undefined:
+                            key==="marketPrice" && row.marketPrice!==null?toMoney(row.marketPrice):
                             key==="status" && row.comparisonNote?`${row.status}\n${row.comparisonNote}`:undefined}
                           onClick={event=>showCellMenu(event,{
                             tcgListing:key==="status"?tcgPlayerListingUrl(row.productId):undefined,
@@ -588,7 +586,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
                     })}</tbody>
                   </table>
                 </div> : <p className="management-empty muted">
-                  {(repeated?visibleRepeats.length<repeatedProducts.length:filtered.length<rows.length)?"No cards in this section match these filters.":section.empty}
+                  {hiddenByFilters?"No cards in this section match these filters.":section.empty}
                 </p>}
                 {pageCount>1 && <div className="table-footer management-section-footer">
                   <div className="pagination" aria-label={section.title+" pagination"}>

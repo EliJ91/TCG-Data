@@ -19,6 +19,7 @@ export type ManagementCard = {
   listPrice: number | null;
   marketPrice: number | null;
   skuMarketPrice: boolean;
+  productMarketPrice?: number | null;
   listingId?: string;
   shippingPrice?: number | null;
   conflict?: true;
@@ -335,6 +336,7 @@ export type ManagementRow = {
   quantityDifference: number | null;
   listPrice: number | null;
   marketPrice: number | null;
+  marketPriceScope: "sku" | "product" | null;
   priceDifference: number | null;
   pricePercent: number | null;
   shippingPrice: number | null;
@@ -486,10 +488,14 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
     const listingKnown=Boolean(left && sellerMatches);
     const tcgQuantity=left?.quantity??(status==="Missing from TCGplayer" && !left?0:null);
     const sortQuantity=right?.quantity??(status==="Missing from SortSwift" && !right?0:null);
-    const marketPrice=listingKnown && !left?.conflict && left?.skuMarketPrice && !seller?.marketplaceSellerKey
+    const verifiedMarketPrice=listingKnown && !left?.conflict && left?.skuMarketPrice && !seller?.marketplaceSellerKey
       ? left.marketPrice : null;
+    const productMarketPrice=listingKnown && left && !left.conflict && seller?.marketplaceSellerKey
+      ? left.productMarketPrice ?? (!left.skuMarketPrice ? left.marketPrice : null) : null;
+    const marketPrice=verifiedMarketPrice??productMarketPrice;
+    const marketPriceScope=verifiedMarketPrice!==null?"sku":productMarketPrice!==null?"product":null;
     const listPrice=listingKnown?left?.listPrice??null:null;
-    const priceDifference=listPrice!==null && marketPrice!==null?listPrice-marketPrice:null;
+    const priceDifference=listPrice!==null && verifiedMarketPrice!==null?listPrice-verifiedMarketPrice:null;
     const sortPrice=counterpart?.listPrice??null;
     const sortPriceDifference=matched && sellerMatches && listPrice!==null && sortPrice!==null?listPrice-sortPrice:null;
     const name=left?.name || counterpart?.name || "";
@@ -507,10 +513,11 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
       name,number,set,setCode,rarity,condition,printing,language,skuId,sortSwiftSkuId:right?.skuId??"",productId,listingId,
       tcgQuantity,sortQuantity,quantityDifference:tcgQuantity!==null && sortQuantity!==null
         && status!=="Unable to Verify" ? sortQuantity-tcgQuantity:null,
-      listPrice,marketPrice,priceDifference,pricePercent:priceDifference!==null && marketPrice ? priceDifference/marketPrice*100:null,status,comparisonNote,
+      listPrice,marketPrice,marketPriceScope,priceDifference,
+      pricePercent:priceDifference!==null && verifiedMarketPrice ? priceDifference/verifiedMarketPrice*100:null,status,comparisonNote,
       shippingPrice:left?.shippingPrice??null,sortPrice,sortPriceDifference,
       listingValue:listingKnown && listPrice!==null && tcgQuantity!==null?listPrice*tcgQuantity:null,
-      marketValue:listingKnown && marketPrice!==null && tcgQuantity!==null?marketPrice*tcgQuantity:null,
+      marketValue:verifiedMarketPrice!==null && tcgQuantity!==null?verifiedMarketPrice*tcgQuantity:null,
       searchText:[name,number,set,setCode,rarity,condition,printing,language,skuId,productId,listingId].join(" ").toLowerCase(),
     });
   }

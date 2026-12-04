@@ -163,8 +163,7 @@ test("both sections export one ID per row and use only imported SortSwift SKUs",
     "\n505,,Matched by variant,Set,5,NM,Normal,EN,4,,"+
     "\n504,124,Unverified,Set,4,NM,Reverse Holofoil,EN,4,,","sortswift");
   const rows=compare(listed,owned);
-  const discrepancies=rows.filter(row=>management.isMissingOrUnverified(row.status));
-  const verified=rows.filter(row=>!management.isMissingOrUnverified(row.status));
+  const {discrepancies,verified}=management.managementSections(rows);
   const idList=management.managementIdList;
   assert.deepEqual(idList(discrepancies,"productId"),{text:"504, 502, 503",count:3,withoutId:0,withOtherId:0});
   assert.deepEqual(idList(discrepancies,"sortSwiftSkuId"),{text:"124, 123",count:2,withoutId:1,withOtherId:1});
@@ -312,7 +311,7 @@ test("excludes repeated Product IDs from both sides and still compares the unaff
   assert.match(unseen.comparisonNote,/TCGplayer repeated products/);
 });
 
-test("keeps storefront prices separate from verified market quotes and compares exact variants",async()=>{
+test("shows product-level storefront references without using them as SKU market prices",async()=>{
   const seller=await refresh([
     page([storefrontProduct(1,{listings:[storefrontListing(1),storefrontListing(101,{printing:"Reverse Holofoil",quantity:1,sellerPrice:3})]})]),
     page([storefrontProduct(2,{setName:"Japan Set",setCode:"JS",marketPrice:0,listings:[storefrontListing(2,{language:"JP"})]})]),
@@ -322,7 +321,8 @@ test("keeps storefront prices separate from verified market quotes and compares 
     ",,Test Card 1,TS,1/120,NM,Reverse Holo,EN,1,3\n"+
     ",,Different variant,Japan Set,001/120,NM,Normal,English,2,1.5","sortswift");
   assert(seller.cards.every(card=>card.marketPrice===null));
-  const legacy={...seller,cards:seller.cards.map(card=>({...card,marketPrice:200})),tcgcsv:{prices:{
+  assert.deepEqual(seller.cards.map(card=>card.productMarketPrice),[200,200,null]);
+  const legacy={...seller,tcgcsv:{prices:{
     "1":[{productId:"1",printing:"Normal",cents:999},{productId:"1",printing:"Reverse Holofoil",cents:888}],
     "2":[{productId:"2",printing:"Normal",cents:500}],
   }}};
@@ -332,13 +332,15 @@ test("keeps storefront prices separate from verified market quotes and compares 
   assert.equal(first.status,"Quantity Mismatch");
   assert.equal(first.quantityDifference,2);
   assert.equal(first.sortPriceDifference,25);
-  assert.equal(first.marketPrice,null);
+  assert.equal(first.marketPrice,200);
+  assert.equal(first.marketPriceScope,"product");
   assert.equal(first.priceDifference,null);
   assert.equal(first.pricePercent,null);
   assert.equal(first.listingValue,300);
   assert.equal(first.marketValue,null);
   assert.equal(reverse.status,"Matched");
-  assert.equal(reverse.marketPrice,null);
+  assert.equal(reverse.marketPrice,200);
+  assert.equal(reverse.marketPriceScope,"product");
   assert.equal(reverse.rarity,"Rare");
   assert.equal(japanese.status,"Missing from SortSwift");
   assert.equal(japanese.marketPrice,null);
@@ -348,6 +350,13 @@ test("keeps storefront prices separate from verified market quotes and compares 
     products:2,listings:3,tcgQuantity:5,sortQuantity:7,listedValue:900,marketValue:null,difference:null,
     above:0,below:0,discrepancies:3,missingTcg:1,missingSort:1,unverified:0,
   });
+  const olderCard={...seller.cards[0],marketPrice:150};
+  delete olderCard.productMarketPrice;
+  const [older]=compare({...seller,cards:[olderCard]},null);
+  assert.equal(older.marketPrice,150);
+  assert.equal(older.marketPriceScope,"product");
+  assert.equal(older.marketValue,null);
+  assert(compare(seller,owned,false).every(row=>row.marketPrice===null));
   const ambiguous=snapshot(columns+"\n,,A,TS,001/120,NM,Normal,EN,7,1\n,,B,Test Set,001/120,NM,Normal,EN,1,2","sortswift");
   const ambiguousRows=compare(seller,ambiguous);
   assert.equal(ambiguousRows.find(row=>row.listingId==="listing-1").status,"Unable to Verify");
@@ -356,6 +365,19 @@ test("keeps storefront prices separate from verified market quotes and compares 
   const restored=management.restoreManagementView(oldView);
   assert.deepEqual(restored.columns,["name","listPrice","rarity","listingValue","marketValue"]);
   assert.deepEqual(management.restoreManagementView({...restored,columns:["name"]}).columns,["name"]);
+});
+
+test("language filters hide Japanese discrepancies from the table while retaining the full count",()=>{
+  const listed=snapshot(listingHeader+"\n121,501,English card,Set,1,NM,Normal,EN,2,1,2,"+
+    "\n122,502,Japanese card,Set,2,NM,Normal,JP,1,1,2,","seller");
+  const owned=snapshot(nativeFormat+"\n501,121,English card,Set,1,NM,Normal,EN,2,,","sortswift");
+  const rows=compare(listed,owned);
+  const view=management.defaultManagementView;
+  const english=management.filterManagementRows(rows,{...view,filters:{...view.filters,language:"English"}});
+  assert.equal(management.managementTotals(rows).missingSort,1);
+  assert.equal(management.managementSections(rows).discrepancies.length,1);
+  assert.equal(management.managementSections(english).discrepancies.length,0);
+  assert.equal(management.managementSections(english).verified.length,1);
 });
 
 test("blocks unpermitted live calls and rejects rate limits, wrong sellers and partial pages",async()=>{

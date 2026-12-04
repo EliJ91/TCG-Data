@@ -1,5 +1,5 @@
 import { numericFilterValue } from "./domain";
-import { isInventoryDiscrepancy, type ManagementRow } from "./tcg-management";
+import { isInventoryDiscrepancy, isMissingOrUnverified, type ManagementRow } from "./tcg-management";
 
 export const managementColumns=[
   {key:"image",label:"Card Image"},{key:"name",label:"Card Name"},{key:"number",label:"Card Number"},
@@ -52,6 +52,12 @@ const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
 export const managementFacets=["set","condition","language","printing"] as const;
 export function managementFilterValues(rows: ManagementRow[]) {
   return managementFacets.map(field=>[...new Set(rows.map(row=>row[field]).filter(Boolean))].sort(collator.compare));
+}
+
+export function managementSections(rows: ManagementRow[]) {
+  const sections={discrepancies:[] as ManagementRow[],verified:[] as ManagementRow[]};
+  for (const row of rows) (isMissingOrUnverified(row.status)?sections.discrepancies:sections.verified).push(row);
+  return sections;
 }
 
 export function filterManagementRows(rows: ManagementRow[], view: ManagementView) {
