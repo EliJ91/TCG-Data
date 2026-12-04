@@ -66,8 +66,10 @@ function discrepancyReviewKey(row: ManagementRow) {
 function ReviewCheckbox({checked,disabled,label,onChange}: {
   checked: boolean; disabled: boolean; label: string; onChange: (checked: boolean)=>void;
 }) {
-  return <td className="checkbox-cell"><input type="checkbox" aria-label={label} checked={checked} disabled={disabled}
-    onChange={event=>onChange(event.target.checked)}/></td>;
+  return <td className="checkbox-cell management-review-cell">
+    <label><input type="checkbox" aria-label={label} checked={checked} disabled={disabled}
+      onChange={event=>onChange(event.target.checked)}/></label>
+  </td>;
 }
 
 function PriceCell({row,column}: {row: ManagementRow; column: "listPrice"|"marketPrice"|"priceDifference"|"pricePercent"}) {

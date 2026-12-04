@@ -1987,6 +1987,9 @@ tbody tr:last-child td {
 .management-table td { height: 52px; }
 .management-table tbody tr { cursor: default; }
 .management-table th button { white-space: nowrap; }
+.management-review-cell { position: relative; }
+.management-review-cell label { position: absolute; inset: 0; display: flex; align-items: center; padding-inline: 19px 10px; cursor: pointer; }
+.management-review-cell label:has(input:disabled) { cursor: default; }
 .management-money { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .management-positive { color: var(--green); }
 .management-discrepancy { color: var(--danger); }
