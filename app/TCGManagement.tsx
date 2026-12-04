@@ -399,6 +399,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
       [card.name,card.number,card.set,card.setCode,card.skuId,card.listingId].some(value=>value?.toLowerCase().includes(query))));
   },[repeatedProducts,deferredView.filters.search]);
   const sectionRows=useMemo(()=>managementSections(filtered),[filtered]);
+  const visibleMissingSort=useMemo(()=>sectionRows.discrepancies.filter(row=>row.status==="Missing from SortSwift").length,[sectionRows]);
   const columns=view.columns.flatMap(key=>{
     const column=managementColumns.find(candidate=>candidate.key===key);
     return column?[column]:[];
@@ -464,7 +465,10 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
           <div><dt>Listings below market</dt><dd>{formatCount(totals.below)}</dd></div>
           <div><dt>Missing or quantity mismatch</dt><dd>{formatCount(totals.discrepancies)}</dd></div>
           <div><dt>Missing from TCGplayer</dt><dd>{formatCount(totals.missingTcg)}</dd></div>
-          <div><dt>Missing from SortSwift</dt><dd>{formatCount(totals.missingSort)}</dd></div>
+          <div><dt>Missing from SortSwift</dt><dd className="management-count-split">
+            <span>{formatCount(visibleMissingSort)}<span className="sr-only"> visible</span></span>
+            <span className="management-hidden-count">{formatCount(totals.missingSort-visibleMissingSort)} Hidden</span>
+          </dd></div>
           <div><dt>Unable to verify</dt><dd>{formatCount(totals.unverified)}</dd></div>
         </dl>
         <section className="inventory-panel" aria-label="Inventory comparison">

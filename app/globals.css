@@ -1916,6 +1916,8 @@ tbody tr:last-child td {
   font-variant-numeric: tabular-nums;
 }
 .management-metrics dd { font-size: 18px; }
+.management-count-split { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.management-hidden-count { margin-inline-start: auto; color: var(--muted); font-size: 13px; text-align: end; white-space: nowrap; }
 .management-sources .management-source-detail {
   color: var(--muted);
   font-size: 12px;
