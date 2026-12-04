@@ -1954,13 +1954,32 @@ tbody tr:last-child td {
 .management-filters legend { margin-bottom: 5px; font-size: 13px; }
 .management-filters input { width: 100%; }
 .management-card-section + .management-card-section { border-top: 1px solid var(--line); }
-.management-card-section > summary {
-  padding: 15px 16px;
-  cursor: pointer;
+.management-section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-height: 54px;
+  padding: 4px 10px 4px 16px;
+}
+.management-section-heading h2 { flex: 1; margin: 0; font: inherit; }
+.management-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
   font-weight: 600;
 }
-.management-card-section[open] > summary { border-bottom: 1px solid var(--line); }
-.management-section-count { margin-inline-start: 12px; font-size: 13px; font-weight: 400; }
+.management-section-toggle[aria-expanded="false"] > svg { transform: rotate(-90deg); }
+.management-section-actions { display: flex; gap: 8px; margin-inline-start: auto; }
+.management-section-actions button { white-space: nowrap; }
+.management-section-body { border-top: 1px solid var(--line); }
+.management-section-count { margin-inline-start: 6px; font-size: 13px; font-weight: 400; white-space: nowrap; }
 .management-section-footer { justify-content: flex-end; }
 .management-table { min-height: 0; }
 .management-table table { min-width: max-content; }

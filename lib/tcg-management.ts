@@ -326,6 +326,7 @@ export type ManagementRow = {
   printing: string;
   language: string;
   skuId: string;
+  sortSwiftSkuId: string;
   productId: string;
   listingId: string;
   tcgQuantity: number | null;
@@ -493,7 +494,7 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
     results.push({
       key:(left?"seller:":"sortswift:")+(left?.key??right?.key),
       image:left?.image || counterpart?.image || (productId?"https://tcgplayer-cdn.tcgplayer.com/product/"+productId+"_200w.jpg":""),
-      name,number,set,setCode,rarity,condition,printing,language,skuId,productId,listingId,
+      name,number,set,setCode,rarity,condition,printing,language,skuId,sortSwiftSkuId:right?.skuId??"",productId,listingId,
       tcgQuantity,sortQuantity,quantityDifference:tcgQuantity!==null && sortQuantity!==null
         && status!=="Unable to Verify" ? sortQuantity-tcgQuantity:null,
       listPrice,marketPrice,priceDifference,pricePercent:priceDifference!==null && marketPrice ? priceDifference/marketPrice*100:null,status,comparisonNote,
@@ -596,21 +597,17 @@ export function isMissingOrUnverified(status: InventoryStatus) {
   return status!=="Matched" && status!=="Quantity Mismatch";
 }
 
-export function missingOrUnverifiedInventoryIds(rows: ManagementRow[], field: "productId" | "skuId") {
+export type ManagementIdField = "productId" | "sortSwiftSkuId";
+
+export function managementIdList(rows: ManagementRow[], field: ManagementIdField) {
   const ids: string[]=[];
-  const otherField=field==="productId"?"skuId":"productId";
-  let missing=0, unverified=0, withoutId=0, withOtherId=0;
+  const otherField=field==="productId"?"sortSwiftSkuId":"productId";
+  let withOtherId=0;
   for (const row of rows) {
-    if (!isMissingOrUnverified(row.status)) continue;
-    if (row.status==="Missing from TCGplayer" || row.status==="Missing from SortSwift") missing++;
-    else unverified++;
     if (row[field]) ids.push(row[field]);
-    else {
-      withoutId++;
-      if (row[otherField]) withOtherId++;
-    }
+    else if (row[otherField]) withOtherId++;
   }
-  return {text:ids.join(", "), count:ids.length, missing, unverified, withoutId, withOtherId};
+  return {text:ids.join(", "), count:ids.length, withoutId:rows.length-ids.length, withOtherId};
 }
 
 export function managementTotals(rows: ManagementRow[]) {

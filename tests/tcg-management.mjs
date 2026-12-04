@@ -78,7 +78,7 @@ test("reads Product IDs from SortSwift Market Data exports without treating them
   assert.deepEqual(owned.cards.map(({productId,skuId})=>[productId,skuId]),[["567467",""],["567404",""],["",""]]);
   const storefront=snapshot(listingHeader+"\n121,567467,Kofu,SV07: Stellar Crown,165/142,NM,Holofoil,EN,2,1,2,","seller");
   assert.equal(compare(storefront,owned).find(row=>row.productId==="567467").status,"Matched");
-  assert.equal(management.missingOrUnverifiedInventoryIds(compare(null,owned),"productId").text,"567467, 567404");
+  assert.equal(management.managementIdList(compare(null,owned),"productId").text,"567467, 567404");
   assert.equal(snapshot(sortFormat+"\n567467,2,1","sortswift").cards[0].productId,"");
 
   const fullMarketExport="Set,Set Code,Card Number,Name,Your Price,Market Price,Low Price,Mid Price,High Price,Condition,Language,Printing,Quantity,Remarks,TCGplayer Id,CDN Image,Tags";
@@ -151,27 +151,27 @@ test("unverified comparisons name the source or fields that need checking",()=>{
     "Some unmatched rows in TCGplayer inventory are missing language.");
 });
 
-test("discrepancy ID lists keep one ID per eligible row and account for rows without an ID",()=>{
-  const idList=management.missingOrUnverifiedInventoryIds;
-  const rows=[
-    {status:"Missing from SortSwift",productId:"501",skuId:"122"},
-    {status:"Missing from TCGplayer",productId:"502",skuId:"123"},
-    {status:"Missing from TCGplayer",productId:"",skuId:"124"},
-    {status:"Missing from TCGplayer",productId:"503",skuId:""},
-    {status:"Unable to Verify",productId:"501",skuId:"122"},
-    {status:"Unable to Verify",productId:"505",skuId:"126"},
-    {status:"Unmatched Product",productId:"506",skuId:""},
-    {status:"Unmatched Product",productId:"",skuId:""},
-    {status:"Matched",productId:"504",skuId:"125",sortPriceDifference:100},
-    {status:"Quantity Mismatch",productId:"507",skuId:"121"},
-  ];
-  assert.deepEqual(idList(rows,"productId"),{
-    text:"501, 502, 503, 501, 505, 506",count:6,missing:4,unverified:4,withoutId:2,withOtherId:1,
-  });
-  assert.deepEqual(idList(rows,"skuId"),{
-    text:"122, 123, 124, 122, 126",count:5,missing:4,unverified:4,withoutId:3,withOtherId:2,
-  });
-  assert.deepEqual(idList(rows.slice(-2),"productId"),{text:"",count:0,missing:0,unverified:0,withoutId:0,withOtherId:0});
+test("both sections export one ID per row and use only imported SortSwift SKUs",()=>{
+  const listed=snapshot(listingHeader+
+    "\n121,501,Matched,Set,1,NM,Normal,EN,4,1,2,"+
+    "\n122,502,Storefront only,Set,2,NM,Normal,EN,4,1,2,"+
+    "\n125,505,Matched by variant,Set,5,NM,Normal,EN,4,1,2,"+
+    "\n124,504,Unverified,Set,4,NM,Normal,EN,4,1,2,","seller");
+  const owned=snapshot(nativeFormat+
+    "\n501,121,Matched,Set,1,NM,Normal,EN,4,,"+
+    "\n503,123,CSV only,Set,3,NM,Normal,EN,4,,"+
+    "\n505,,Matched by variant,Set,5,NM,Normal,EN,4,,"+
+    "\n504,124,Unverified,Set,4,NM,Reverse Holofoil,EN,4,,","sortswift");
+  const rows=compare(listed,owned);
+  const discrepancies=rows.filter(row=>management.isMissingOrUnverified(row.status));
+  const verified=rows.filter(row=>!management.isMissingOrUnverified(row.status));
+  const idList=management.managementIdList;
+  assert.deepEqual(idList(discrepancies,"productId"),{text:"504, 502, 503",count:3,withoutId:0,withOtherId:0});
+  assert.deepEqual(idList(discrepancies,"sortSwiftSkuId"),{text:"124, 123",count:2,withoutId:1,withOtherId:1});
+  assert.deepEqual(idList(verified,"productId"),{text:"501, 505",count:2,withoutId:0,withOtherId:0});
+  assert.deepEqual(idList(verified,"sortSwiftSkuId"),{text:"121",count:1,withoutId:1,withOtherId:1});
+  assert.deepEqual(idList([discrepancies[0],discrepancies[0]],"productId"),{text:"504, 504",count:2,withoutId:0,withOtherId:0});
+  assert.deepEqual(idList([],"productId"),{text:"",count:0,withoutId:0,withOtherId:0});
 });
 
 test("retains prices from legacy TCGplayer exports and keeps unavailable prices distinct from zero",()=>{

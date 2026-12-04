@@ -1,13 +1,13 @@
 "use client";
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Columns3, Copy, RefreshCw, Settings2, Upload } from "lucide-react";
+import { ChevronDown, Columns3, Copy, RefreshCw, Settings2, Upload } from "lucide-react";
 import { inventoryCacheScope } from "../lib/client-api";
 import { runImportWorker } from "../lib/import-client";
 import {
   checkSellerIdentity, compareManagement, configuredMarketplaceSellerKey, isMissingOrUnverified, managementTotals, marketplaceSellerKey,
-  missingOrUnverifiedInventoryIds, sellerConfig, sellerSnapshotMatches,
-  type ManagementInventory, type ManagementRow, type ParsedManagementInventory, type Seller,
+  managementIdList, sellerConfig, sellerSnapshotMatches,
+  type ManagementIdField, type ManagementInventory, type ManagementRow, type ParsedManagementInventory, type Seller,
 } from "../lib/tcg-management";
 import {
   emptyManagementWorkspace, readManagementWorkspace, saveManagementPreference,
@@ -35,9 +35,11 @@ import { AppBrand } from "./AppBrand";
 
 const pageSizes=[25,50,100];
 const cardSections=[
-  {key:"discrepancies",title:"Discrepancies",empty:"No missing or unverified cards."},
-  {key:"verified",title:"Verified cards",empty:"No verified cards."},
+  {key:"discrepancies",title:"Discrepancies",productButton:"Discrepancy IDs",empty:"No missing or unverified cards."},
+  {key:"verified",title:"Verified cards",productButton:"Verified Product IDs",empty:"No verified cards."},
 ] as const;
+type CardSection = typeof cardSections[number];
+type IdDialog = {section: CardSection; field: ManagementIdField};
 const firstPages={discrepancies:1,verified:1};
 const filterLabels={set:"Set",condition:"Condition",language:"Language",printing:"Printing"};
 const priceColumns=new Set<ManagementColumn>(["listPrice","marketPrice","priceDifference","pricePercent","listingValue",
@@ -111,13 +113,15 @@ function SellerSettings({seller,error,onSave,onClose}: {
   </Modal>;
 }
 
-function DiscrepancyIdsDialog({rows,onClose}: {rows: ManagementRow[]; onClose: ()=>void}) {
-  const [idField,setIdField]=useState<"productId"|"skuId">("productId");
+function SectionIdsDialog({section,field,rows,description,onClose}: IdDialog & {
+  rows: ManagementRow[]; description: string; onClose: ()=>void;
+}) {
   const [copyStatus,setCopyStatus]=useState("");
   const output=useRef<HTMLTextAreaElement>(null);
-  const {text,count,missing,unverified,withoutId,withOtherId}=useMemo(()=>missingOrUnverifiedInventoryIds(rows,idField),[rows,idField]);
-  const idLabel=idField==="productId"?"Product ID":"SKU ID";
-  const otherIdLabel=idField==="productId"?"SKU ID":"Product ID";
+  const {text,count,withoutId,withOtherId}=useMemo(()=>managementIdList(rows,field),[rows,field]);
+  const isSku=field==="sortSwiftSkuId";
+  const idLabel=isSku?"SKU ID":"Product ID";
+  const otherButton=isSku?section.productButton:"SKU IDs";
 
   async function copyIds() {
     try {
@@ -130,25 +134,17 @@ function DiscrepancyIdsDialog({rows,onClose}: {rows: ManagementRow[]; onClose: (
     }
   }
 
-  return <Modal title="Missing and unverified IDs" onClose={onClose}>
+  return <Modal title={section.title+" · "+idLabel+"s"} onClose={onClose}>
     <div className="modal-body management-form">
-      <p className="muted">{formatCount(missing)} missing · {formatCount(unverified)} unverified across the full comparison</p>
-      <label>ID type
-        <select value={idField} onChange={event=>{
-          setIdField(event.target.value==="skuId"?"skuId":"productId");
-          setCopyStatus("");
-        }}>
-          <option value="productId">TCGplayer Product ID</option>
-          <option value="skuId">TCGplayer SKU ID</option>
-        </select>
-      </label>
+      <p className="muted">{description}</p>
+      {isSku && <p className="muted">SKU IDs from your uploaded SortSwift CSV.</p>}
       {count>0 && <label>{idLabel}s for {formatCount(count)} of {formatCount(count+withoutId)} rows
         <textarea ref={output} aria-label={idLabel+" list"} readOnly rows={5} value={text}/>
       </label>}
-      {!count && !withoutId && <p>No missing or unverified cards.</p>}
+      {!rows.length && <p>{section.empty}</p>}
       {withoutId>0 && <p className="muted">
-        {formatCount(withoutId)} {withoutId===1?"row has":"rows have"} no {idLabel}.
-        {withOtherId>0 && ` Switch to ${otherIdLabel} to get IDs for ${formatCount(withOtherId)} of those rows.`}
+        {formatCount(withoutId)} {withoutId===1?"row has":"rows have"} no {idLabel}{isSku?" in the CSV":""}.
+        {withOtherId>0 && ` Open ${otherButton} to get IDs for ${formatCount(withOtherId)} of those rows.`}
       </p>}
       {copyStatus && <p role="status">{copyStatus}</p>}
     </div>
@@ -167,7 +163,8 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
   const [workspace,setWorkspace]=useState<ManagementWorkspace>(emptyManagementWorkspace);
   const [loaded,setLoaded]=useState(false);
   const [pages,setPages]=useState(firstPages);
-  const [dialog,setDialog]=useState<"owned"|"settings"|"columns"|"discrepancyIds"|null>(null);
+  const [collapsed,setCollapsed]=useState({discrepancies:false,verified:false});
+  const [dialog,setDialog]=useState<"owned"|"settings"|"columns"|IdDialog|null>(null);
   const [image,setImage]=useState<CardImage|null>(null);
   const [progress,setProgress]=useState<ImportProgress|null>(null);
   const [error,setError]=useState("");
@@ -340,6 +337,10 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
     sellerMatches,
   ),[listed,owned,sellerMatches,issues.listed,issues.owned]);
   const totals=useMemo(()=>managementTotals(rows),[rows]);
+  const idDialog=dialog && typeof dialog==="object"?dialog:null;
+  const idRows=useMemo(()=>idDialog
+    ? rows.filter(row=>isMissingOrUnverified(row.status)===(idDialog.section.key==="discrepancies"))
+    : [],[rows,idDialog]);
   const facets=useMemo(()=>managementFilterValues(rows),[rows]);
   const deferredView=useDeferredValue(view);
   const filtered=useMemo(()=>filterManagementRows(rows,deferredView),[rows,deferredView]);
@@ -425,7 +426,6 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
                 onChange={event=>changeFilters({search:event.target.value})}/>
             </label>
             <div className="actions">
-              <button type="button" className="button" aria-haspopup="dialog" onClick={()=>open("discrepancyIds")}>Discrepancy IDs</button>
               <button type="button" className="button" aria-label="Table columns" aria-haspopup="dialog" onClick={()=>open("columns")}><Columns3 size={16}/> Columns</button>
               <button type="button" className="button" onClick={()=>changeView({filters:emptyManagementFilters})}>Reset filters</button>
             </div>
@@ -469,41 +469,58 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             const currentPage=Math.min(pages[section.key],pageCount);
             const visible=cards.slice((currentPage-1)*view.pageSize,currentPage*view.pageSize);
             const goToPage=(page: number)=>setPages(previous=>({...previous,[section.key]:page}));
-            return <details key={section.key} className="management-card-section" open>
-              <summary>
-                {section.title}
-                <span className="management-section-count muted" aria-live="polite">
-                  {formatCount(cards.length)} {cards.length===1?"card":"cards"}
-                </span>
-              </summary>
-              {visible.length ? <div className="table-scroll management-table">
-                <table aria-label={section.title} onContextMenu={showHeaderMenu}><thead><tr>{columns.map(({key,label})=><th key={key} scope="col"
-                  aria-sort={view.sort===key?(view.descending?"descending":"ascending"):"none"}>
-                  {key==="image"?label:<button type="button" onClick={()=>changeView({sort:key,descending:view.sort===key?!view.descending:false})}>{label}</button>}
-                </th>)}</tr></thead>
-                <tbody>{visible.map(row=><tr key={row.key}
-                  onContextMenu={event=>showRowMenu(event,()=>openCardData(row),tcgPlayerCardUrl(row.productId,row.name))}>
-                  {columns.map(({key})=><td key={key} className={priceColumns.has(key)?"management-money":undefined}
-                    data-copy-value={key==="image"?row.image||undefined:
-                      key==="status" && row.comparisonNote?`${row.status}\n${row.comparisonNote}`:undefined}
-                    onClick={event=>showCellMenu(event,{
-                      tcgListing:key==="status"?tcgPlayerListingUrl(row.productId):undefined,
-                      viewImage:key==="image" && row.image?()=>setImage({src:row.image,name:row.name||"Card"}):undefined,
-                    })}>
-                    <ManagementCell row={row} column={key}/>
-                  </td>)}
-                </tr>)}</tbody></table>
-              </div> : <p className="management-empty muted">
-                {filtered.length<rows.length?"No cards in this section match these filters.":section.empty}
-              </p>}
-              {pageCount>1 && <div className="table-footer management-section-footer">
-                <div className="pagination" aria-label={section.title+" pagination"}>
-                  <span>{currentPage} / {pageCount}</span>
-                  <button type="button" className="button small-button" disabled={currentPage<=1} onClick={()=>goToPage(currentPage-1)}>Previous</button>
-                  <button type="button" className="button small-button" disabled={currentPage>=pageCount} onClick={()=>goToPage(currentPage+1)}>Next</button>
+            const headingId="management-"+section.key+"-heading";
+            const bodyId="management-"+section.key+"-cards";
+            const expanded=!collapsed[section.key];
+            return <section key={section.key} className="management-card-section" aria-labelledby={headingId}>
+              <div className="management-section-heading">
+                <h2>
+                  <button type="button" className="management-section-toggle" aria-expanded={expanded} aria-controls={bodyId}
+                    onClick={()=>setCollapsed(previous=>({...previous,[section.key]:!previous[section.key]}))}>
+                    <ChevronDown size={16} aria-hidden="true"/>
+                    <span id={headingId}>{section.title}</span>
+                    <span className="management-section-count muted" aria-live="polite">
+                      {formatCount(cards.length)} {cards.length===1?"card":"cards"}
+                    </span>
+                  </button>
+                </h2>
+                <div className="management-section-actions">
+                  <button type="button" className="button small-button" aria-haspopup="dialog"
+                    onClick={()=>open({section,field:"productId"})}>{section.productButton}</button>
+                  <button type="button" className="button small-button" aria-haspopup="dialog" aria-label={"SKU IDs for "+section.title}
+                    onClick={()=>open({section,field:"sortSwiftSkuId"})}>SKU IDs</button>
                 </div>
-              </div>}
-            </details>;
+              </div>
+              <div id={bodyId} className="management-section-body" hidden={!expanded}>
+                {visible.length ? <div className="table-scroll management-table">
+                  <table aria-label={section.title} onContextMenu={showHeaderMenu}><thead><tr>{columns.map(({key,label})=><th key={key} scope="col"
+                    aria-sort={view.sort===key?(view.descending?"descending":"ascending"):"none"}>
+                    {key==="image"?label:<button type="button" onClick={()=>changeView({sort:key,descending:view.sort===key?!view.descending:false})}>{label}</button>}
+                  </th>)}</tr></thead>
+                  <tbody>{visible.map(row=><tr key={row.key}
+                    onContextMenu={event=>showRowMenu(event,()=>openCardData(row),tcgPlayerCardUrl(row.productId,row.name))}>
+                    {columns.map(({key})=><td key={key} className={priceColumns.has(key)?"management-money":undefined}
+                      data-copy-value={key==="image"?row.image||undefined:
+                        key==="status" && row.comparisonNote?`${row.status}\n${row.comparisonNote}`:undefined}
+                      onClick={event=>showCellMenu(event,{
+                        tcgListing:key==="status"?tcgPlayerListingUrl(row.productId):undefined,
+                        viewImage:key==="image" && row.image?()=>setImage({src:row.image,name:row.name||"Card"}):undefined,
+                      })}>
+                      <ManagementCell row={row} column={key}/>
+                    </td>)}
+                  </tr>)}</tbody></table>
+                </div> : <p className="management-empty muted">
+                  {filtered.length<rows.length?"No cards in this section match these filters.":section.empty}
+                </p>}
+                {pageCount>1 && <div className="table-footer management-section-footer">
+                  <div className="pagination" aria-label={section.title+" pagination"}>
+                    <span>{currentPage} / {pageCount}</span>
+                    <button type="button" className="button small-button" disabled={currentPage<=1} onClick={()=>goToPage(currentPage-1)}>Previous</button>
+                    <button type="button" className="button small-button" disabled={currentPage>=pageCount} onClick={()=>goToPage(currentPage+1)}>Next</button>
+                  </div>
+                </div>}
+              </div>
+            </section>;
           })}
         </section>
         <p className="management-source-note muted">Market totals and price differences include listings with available prices.
@@ -518,7 +535,10 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
     {dialog==="columns" && <ColumnDialog columns={[...managementColumns]} visibleColumns={view.columns}
       onChange={columns=>changeView({columns},false)} onReset={()=>changeView({columns:defaultManagementView.columns},false)}
       onClose={()=>setDialog(null)} onDone={()=>{void viewWriter.current.then(()=>setDialog(null));}}/>}
-    {dialog==="discrepancyIds" && <DiscrepancyIdsDialog rows={rows} onClose={()=>setDialog(null)}/>}
+    {idDialog && <SectionIdsDialog {...idDialog} rows={idRows} onClose={()=>setDialog(null)}
+      description={idDialog.section.key==="discrepancies"
+        ? `${formatCount(totals.missingTcg+totals.missingSort)} missing · ${formatCount(totals.unverified)} unverified across the full comparison`
+        : "Includes all verified cards."}/>}
     {dialog==="owned" &&
       <ManagementImportDialog progress={progress} error={dialogError} onClose={()=>setDialog(null)} onImport={files=>void importFiles(files)}/>}
     {image && <CardImagePreview image={image} onClose={()=>setImage(null)}/>}
