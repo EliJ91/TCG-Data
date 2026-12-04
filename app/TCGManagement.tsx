@@ -34,9 +34,10 @@ import WorkspaceNav from "./WorkspaceNav";
 import { AppBrand } from "./AppBrand";
 
 const pageSizes=[25,50,100];
+const productIdsButtonLabel="TCG Player IDs";
 const cardSections=[
-  {key:"discrepancies",title:"Discrepancies",productButton:"Discrepancy IDs",empty:"No missing or unverified cards."},
-  {key:"verified",title:"Verified cards",productButton:"Verified Product IDs",empty:"No verified cards."},
+  {key:"discrepancies",title:"Discrepancies",empty:"No missing or unverified cards."},
+  {key:"verified",title:"Verified cards",empty:"No verified cards."},
 ] as const;
 type CardSection = typeof cardSections[number];
 type IdDialog = {section: CardSection; field: ManagementIdField};
@@ -121,7 +122,7 @@ function SectionIdsDialog({section,field,rows,description,onClose}: IdDialog & {
   const {text,count,withoutId,withOtherId}=useMemo(()=>managementIdList(rows,field),[rows,field]);
   const isSku=field==="sortSwiftSkuId";
   const idLabel=isSku?"SKU ID":"Product ID";
-  const otherButton=isSku?section.productButton:"SKU IDs";
+  const otherButton=isSku?productIdsButtonLabel:"SKU IDs";
 
   async function copyIds() {
     try {
@@ -486,7 +487,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
                 </h2>
                 <div className="management-section-actions">
                   <button type="button" className="button small-button" aria-haspopup="dialog"
-                    onClick={()=>open({section,field:"productId"})}>{section.productButton}</button>
+                    onClick={()=>open({section,field:"productId"})}>{productIdsButtonLabel}</button>
                   <button type="button" className="button small-button" aria-haspopup="dialog" aria-label={"SKU IDs for "+section.title}
                     onClick={()=>open({section,field:"sortSwiftSkuId"})}>SKU IDs</button>
                 </div>
