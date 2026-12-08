@@ -1,4 +1,4 @@
-import { isInventoryDiscrepancy, isMissingOrUnverified, type ManagementRow } from "./tcg-management";
+import { isMissingOrQuantityMismatch, type ManagementRow } from "./tcg-management";
 
 export const managementColumns=[
   {key:"image",label:"Card Image"},{key:"name",label:"Card Name"},{key:"number",label:"Card Number"},
@@ -68,7 +68,7 @@ export function managementFilterValues(rows: ManagementRow[]) {
 
 export function managementSections(rows: ManagementRow[]) {
   const sections={discrepancies:[] as ManagementRow[],verified:[] as ManagementRow[]};
-  for (const row of rows) (isMissingOrUnverified(row.status)?sections.discrepancies:sections.verified).push(row);
+  for (const row of rows) (row.status==="Matched"?sections.verified:sections.discrepancies).push(row);
   return sections;
 }
 
@@ -82,7 +82,7 @@ export function filterManagementRows(rows: ManagementRow[], view: ManagementView
     if (filters.comparison==="missing-tcg") return row.status==="Missing from TCGplayer";
     if (filters.comparison==="missing-sort") return row.status==="Missing from SortSwift";
     if (filters.comparison==="unverified") return row.status==="Unable to Verify" || row.status==="Unmatched Product";
-    if (filters.comparison==="discrepancies") return isInventoryDiscrepancy(row.status);
+    if (filters.comparison==="discrepancies") return isMissingOrQuantityMismatch(row.status);
     return true;
   });
   return next.sort((a,b)=>{

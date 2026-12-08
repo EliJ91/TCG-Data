@@ -153,17 +153,19 @@ test("both sections export one ID per row and use only imported SortSwift SKUs",
     "\n121,501,Matched,Set,1,NM,Normal,EN,4,1,2,"+
     "\n122,502,Storefront only,Set,2,NM,Normal,EN,4,1,2,"+
     "\n125,505,Matched by variant,Set,5,NM,Normal,EN,4,1,2,"+
-    "\n124,504,Unverified,Set,4,NM,Normal,EN,4,1,2,","seller");
+    "\n124,504,Unverified,Set,4,NM,Normal,EN,4,1,2,"+
+    "\n126,506,Different quantity,Set,6,NM,Normal,EN,4,1,2,","seller");
   const owned=snapshot(nativeFormat+
     "\n501,121,Matched,Set,1,NM,Normal,EN,4,,"+
     "\n503,123,CSV only,Set,3,NM,Normal,EN,4,,"+
     "\n505,,Matched by variant,Set,5,NM,Normal,EN,4,,"+
-    "\n504,124,Unverified,Set,4,NM,Reverse Holofoil,EN,4,,","sortswift");
+    "\n504,124,Unverified,Set,4,NM,Reverse Holofoil,EN,4,,"+
+    "\n506,126,Different quantity,Set,6,NM,Normal,EN,5,,","sortswift");
   const rows=compare(listed,owned);
   const {discrepancies,verified}=management.managementSections(rows);
   const idList=management.managementIdList;
-  assert.deepEqual(idList(discrepancies,"productId"),{text:"504, 502, 503",count:3,withoutId:0,withOtherId:0});
-  assert.deepEqual(idList(discrepancies,"sortSwiftSkuId"),{text:"124, 123",count:2,withoutId:1,withOtherId:1});
+  assert.deepEqual(idList(discrepancies,"productId"),{text:"504, 506, 502, 503",count:4,withoutId:0,withOtherId:0});
+  assert.deepEqual(idList(discrepancies,"sortSwiftSkuId"),{text:"124, 126, 123",count:3,withoutId:1,withOtherId:1});
   assert.deepEqual(idList(verified,"productId"),{text:"501, 505",count:2,withoutId:0,withOtherId:0});
   assert.deepEqual(idList(verified,"sortSwiftSkuId"),{text:"121",count:1,withoutId:1,withOtherId:1});
   assert.deepEqual(idList([discrepancies[0],discrepancies[0]],"productId"),{text:"504, 504",count:2,withoutId:0,withOtherId:0});
@@ -365,7 +367,7 @@ test("language filters hide Japanese discrepancies from the table while retainin
   assert.equal(management.managementSections(english).verified.length,1);
 });
 
-test("quantity mismatches count separately and remain verified when filtered by status",()=>{
+test("quantity mismatches count separately and appear under discrepancies",()=>{
   const seller=snapshot("TCGplayer Id,Total Quantity\n121,2\n122,2\n123,2","seller");
   const owned=snapshot(sortFormat+"\n121,3,\n122,3,\n123,2,","sortswift");
   const rows=compare(seller,owned);
@@ -375,12 +377,12 @@ test("quantity mismatches count separately and remain verified when filtered by 
   assert.equal(totals.quantityMismatches,2);
   assert.equal(totals.missingSort,0);
   assert.equal(totals.missingTcg,0);
-  assert.equal(verified.length,3);
-  assert.equal(discrepancies.length,0);
+  assert.equal(verified.length,1);
+  assert.equal(discrepancies.length,2);
   assert.deepEqual(management.filterManagementRows(rows,{...view,filters:{...view.filters,comparison:"missing-sort"}}),[]);
   const filtered={...view,filters:{...view.filters,comparison:"quantity-mismatch"}};
   assert.deepEqual(management.restoreManagementView(filtered),filtered);
-  assert.deepEqual(management.managementSections(management.filterManagementRows(rows,filtered)).verified.map(row=>row.skuId),["121","122"]);
+  assert.deepEqual(management.managementSections(management.filterManagementRows(rows,filtered)).discrepancies.map(row=>row.skuId),["121","122"]);
 });
 
 test("blocks unpermitted live calls and rejects rate limits, wrong sellers and partial pages",async()=>{

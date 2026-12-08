@@ -37,7 +37,7 @@ const pageSizes=[25,50,100];
 const productIdsButtonLabel="TCG Player IDs";
 const cardSections=[
   {key:"repeated",title:"Repeated Product IDs",empty:"No repeated Product IDs."},
-  {key:"discrepancies",title:"Discrepancies",empty:"No missing or unverified cards."},
+  {key:"discrepancies",title:"Discrepancies",empty:"No discrepancies."},
   {key:"verified",title:"Verified cards",empty:"No verified cards."},
 ] as const;
 type CardSection = typeof cardSections[number];
@@ -361,6 +361,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
     sellerMatches,
   ),[listed,owned,sellerMatches,issues.listed,issues.owned]);
   const totals=useMemo(()=>managementTotals(rows),[rows]);
+  const quantityMismatchCount=`${formatCount(totals.quantityMismatches)} quantity ${totals.quantityMismatches===1?"mismatch":"mismatches"}`;
   const allSections=useMemo(()=>managementSections(rows),[rows]);
   const idDialog=dialog && typeof dialog==="object"?dialog:null;
   const idRows=useMemo(()=>{
@@ -443,7 +444,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             <span>{formatCount(totals.quantityMismatches)}</span>
             {totals.quantityMismatches>0 && <button type="button" className="text-button" onClick={()=>{
               changeView({filters:{...emptyManagementFilters,comparison:"quantity-mismatch"}});
-              setCollapsed(current=>({...current,verified:false}));
+              setCollapsed(current=>({...current,discrepancies:false}));
             }}>View mismatches</button>}
           </dd></div>
           <div><dt>Missing from TCGplayer</dt><dd>{formatCount(totals.missingTcg)}</dd></div>
@@ -512,10 +513,9 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
                     <span className="management-section-count muted" aria-live="polite">
                       <span>{hiddenByFilters
                         ? `${formatCount(total)} total · ${formatCount(count)} shown`
-                        : section.key==="discrepancies" ? `${formatCount(count)} missing or unverified`
-                          : `${formatCount(count)} ${total===1?"card":"cards"}`}</span>
-                      {section.key==="verified" && totals.quantityMismatches>0 && <span>
-                        {" · "}{formatCount(totals.quantityMismatches)} quantity {totals.quantityMismatches===1?"mismatch":"mismatches"}
+                        : `${formatCount(count)} ${total===1?"card":"cards"}`}</span>
+                      {section.key==="discrepancies" && totals.quantityMismatches>0 && <span>
+                        {" · "}{quantityMismatchCount}
                       </span>}
                     </span>
                   </button>
@@ -579,7 +579,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             </section>;
           })}
         </section>
-        <p className="management-source-note muted">Verified cards match between both sources and may have different quantities.
+        <p className="management-source-note muted">Verified cards match in both sources and have equal quantities.
           Missing cards are confirmed against complete snapshots.</p>
       </> : loaded && !storageError && <p className="management-empty muted">{marketplaceRefreshAllowed
         ?"Refresh Inventory loads your storefront. Upload a SortSwift CSV to compare it."
@@ -594,7 +594,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
     {idDialog && <SectionIdsDialog {...idDialog} rows={idRows} onClose={()=>setDialog(null)}
       description={idDialog.section.key==="repeated" ? "Includes all Product IDs excluded from the comparison because they were repeated during the refresh."
         : idDialog.section.key==="discrepancies"
-        ? `${formatCount(totals.missingTcg+totals.missingSort)} missing · ${formatCount(totals.unverified)} unverified across the full comparison`
+        ? `${quantityMismatchCount} · ${formatCount(totals.missingTcg+totals.missingSort)} missing · ${formatCount(totals.unverified)} unverified across the full comparison`
         : "Includes all verified cards."}/>}
     {dialog==="owned" &&
       <ManagementImportDialog progress={progress} error={dialogError} onClose={()=>setDialog(null)} onImport={files=>void importFiles(files)}/>}

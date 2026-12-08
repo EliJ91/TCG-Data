@@ -561,12 +561,8 @@ export function compareManagement(seller: ManagementInventory|null, sortswift: M
   return results;
 }
 
-export function isInventoryDiscrepancy(status: InventoryStatus) {
+export function isMissingOrQuantityMismatch(status: InventoryStatus) {
   return status==="Quantity Mismatch" || status==="Missing from TCGplayer" || status==="Missing from SortSwift";
-}
-
-export function isMissingOrUnverified(status: InventoryStatus) {
-  return status!=="Matched" && status!=="Quantity Mismatch";
 }
 
 export type ManagementIdField = "productId" | "sortSwiftSkuId";
