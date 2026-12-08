@@ -46,6 +46,7 @@ test("requires the owner's session, hosted origin, and production permission wit
 test("forwards only a validated 50-product page to the fixed upstream URL",async t=>{
   env.TCGPLAYER_MARKETPLACE_PERMITTED="true";
   t.after(()=>{delete env.TCGPLAYER_MARKETPLACE_PERMITTED;});
+  let expectedSort="product-sorting-name";
   const upstream=t.mock.method(globalThis,"fetch",async (destination,options)=>{
     assert.equal(destination,"https://mp-search-api.tcgplayer.com/v1/search/request?q=&isList=true&mpfev=1953");
     assert.equal(options.method,"POST");
@@ -57,12 +58,12 @@ test("forwards only a validated 50-product page to the fixed upstream URL",async
       listingSearch:{filters:{term:{sellerStatus:"Live",sellerKey:["b588dfe3"],channelId:0},
         range:{quantity:{gte:1}},exclude:{channelExclusion:0}}},
       context:{shippingCountry:"US"},settings:{useFuzzySearch:true},
-      sort:{field:"product-sorting-name",order:"asc"},
+      sort:{field:expectedSort,order:"asc"},
     });
     return Response.json({results:[{results:[],totalResults:51}]});
   });
   for (const body of [{...page,url:"https://other.example"},{...page,from:5000},{...page,from:3},
-    {...page,productLine:"magic"},{...page,sellerKey:"x".repeat(600)}]) {
+    {...page,productLine:"magic"},{...page,sellerKey:"x".repeat(600)},{...page,sort:"unrecognized"}]) {
     assert.equal((await request({body})).status,400);
   }
   assert.equal((await request({query:"?url=https://other.example"})).status,400);
@@ -73,7 +74,9 @@ test("forwards only a validated 50-product page to the fixed upstream URL",async
   assert.equal(response.status,200);
   assert.equal(response.headers.get("Cache-Control"),"no-store");
   assert.deepEqual(await response.json(),{results:[{results:[],totalResults:51}]});
-  assert.equal(upstream.mock.callCount(),1);
+  expectedSort="product-id";
+  assert.equal((await request({body:{...page,sort:"product-id"}})).status,200);
+  assert.equal(upstream.mock.callCount(),2);
 });
 
 test("preserves upstream status and backoff without retrying or following redirects",async t=>{

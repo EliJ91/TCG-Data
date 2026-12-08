@@ -408,7 +408,8 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
         ?"Refresh Inventory retrieves Pokémon and Pokémon Japan listings from TCGplayer."
         :"Live storefront refresh is awaiting TCGplayer’s permission."}</p>
       <dl className="management-sources" aria-label="Data sources">
-        <div><dt>{listed?.marketplaceSellerKey || !listed?"Last Successful Refresh":"Saved TCGplayer snapshot"}</dt><dd>{date(listed?.importedAt??null)}</dd>
+        <div><dt>{listed?.marketplaceSellerKey && !listed.complete?"Latest incomplete refresh"
+          :listed?.marketplaceSellerKey || !listed?"Last Successful Refresh":"Saved TCGplayer snapshot"}</dt><dd>{date(listed?.importedAt??null)}</dd>
           {listed && <dd className="management-source-detail">{listed.filename} · {listed.marketplaceSellerKey
             ? sellerMatches?"Seller Key verified":"Previous Seller Key"
             : (listed.complete?"Complete export":"Partial or unconfirmed export")+(sellerFileMatches?" · Seller details match":" · Seller not verified")}</dd>}</div>
@@ -426,6 +427,10 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
       {listed && !sellerMatches && <p className="banner notice" role="status">This snapshot belongs to the previous seller configuration. Load inventory for the configured seller to verify the comparison.</p>}
       {staleSource("TCGplayer inventory",issues.listed,listed)}
       {staleSource("SortSwift inventory",issues.owned,owned)}
+      {repeatedProducts.length>0 && <p className="banner notice" role="status">
+        TCGplayer repeated {formatCount(repeatedProducts.length)} {repeatedProducts.length===1?"Product ID":"Product IDs"} in this refresh.
+        The full list is in Repeated Product IDs. Cards absent from the TCGplayer results may show Unable to Verify.
+      </p>}
       {((listed?.conflicts??0)+(owned?.conflicts??0)+(listed?.invalidQuantities??0)+(owned?.invalidQuantities??0))>0 &&
         <p className="banner notice" role="status">Conflicting rows and invalid quantities are marked Unable to Verify. Missing claims are withheld for incomplete exports.</p>}
       {haveData ? <>

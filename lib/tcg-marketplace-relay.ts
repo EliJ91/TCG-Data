@@ -1,4 +1,4 @@
-import { marketplaceAuthorizedSellerKey, marketplaceMaxPages, marketplacePageSize, marketplaceProductLines } from "./tcg-marketplace-page";
+import { marketplaceAuthorizedSellerKey, marketplaceMaxPages, marketplacePageSize, marketplaceProductIdSort, marketplaceProductLines } from "./tcg-marketplace-page";
 
 const upstreamUrl="https://mp-search-api.tcgplayer.com/v1/search/request?q=&isList=true&mpfev=1953";
 const maxBodyBytes=512;
@@ -17,14 +17,16 @@ async function readPage(request: Request) {
       if (bytes>maxBodyBytes) {await reader.cancel();return null;}
       text+=decoder.decode(value,{stream:true});
     }
-    const parsed=JSON.parse(text+decoder.decode()) as {sellerKey?: unknown;productLine?: unknown;from?: unknown} | null;
-    if (!parsed || Object.keys(parsed).length!==3) return null;
-    const {sellerKey,productLine,from}=parsed;
+    const parsed=JSON.parse(text+decoder.decode()) as {sellerKey?: unknown;productLine?: unknown;from?: unknown;sort?: unknown} | null;
+    if (!parsed) return null;
+    const {sellerKey,productLine,from,sort}=parsed;
+    if (Object.keys(parsed).length!==(sort===undefined?3:4) ||
+        (sort!==undefined && sort!==marketplaceProductIdSort)) return null;
     if (typeof sellerKey!=="string" || !/^[a-z0-9_-]{1,80}$/.test(sellerKey) ||
         !marketplaceProductLines.some(line=>line===productLine) ||
         typeof from!=="number" || !Number.isInteger(from) || from<0 ||
         from%marketplacePageSize || from>=marketplacePageSize*marketplaceMaxPages) return null;
-    return {sellerKey,productLine,from};
+    return {sellerKey,productLine,from,sort};
   } catch {return null;}
   finally {reader.releaseLock();}
 }
@@ -36,7 +38,7 @@ export async function relayMarketplacePage(request: Request, permitted: boolean)
   const page=await readPage(request);
   if (!page) return json("Invalid storefront page request.",400);
   if (page.sellerKey!==marketplaceAuthorizedSellerKey) return json("Live refresh is authorized only for Jerni TCG.",403);
-  const {sellerKey,productLine,from}=page;
+  const {sellerKey,productLine,from,sort}=page;
   let upstream: Response;
   try {
     upstream=await fetch(upstreamUrl,{
@@ -48,7 +50,8 @@ export async function relayMarketplacePage(request: Request, permitted: boolean)
         listingSearch:{filters:{term:{sellerStatus:"Live",sellerKey:[sellerKey],channelId:0},
           range:{quantity:{gte:1}},exclude:{channelExclusion:0}}},
         context:{shippingCountry:"US"},settings:{useFuzzySearch:true},
-        sort:{field:"product-sorting-name",order:"asc"},
+        // Keep the ordering for an older tab that already requested its first page.
+        sort:{field:sort??"product-sorting-name",order:"asc"},
       }),
     });
   } catch {

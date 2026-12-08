@@ -257,6 +257,7 @@ test("requests separate English and Japanese product lines, paginates, and dedup
       assert.equal(request.credentials,"omit");
       const body=JSON.parse(request.body);
       assert.equal(body.sellerKey,testSeller.marketplaceKey);
+      assert.equal(body.sort,"product-id");
       seen.push([body.productLine,body.from]);
       return responses.shift()??assert.fail("Unexpected page");
     },
@@ -378,6 +379,9 @@ test("blocks unpermitted live calls and rejects rate limits, wrong sellers and p
   await assert.rejects(refresh([Response.json({errors:["partial results"],results:[{results:[],totalResults:0}]})]),/incomplete/);
   await assert.rejects(refresh([page([storefrontProduct(1)],3)]),/incomplete/);
   const first=Array.from({length:50},(_,index)=>storefrontProduct(index+1));
+  await assert.rejects(refresh([page([storefrontProduct(100),storefrontProduct(99)])]),/out of Product ID order/);
+  const higher=Array.from({length:50},(_,index)=>storefrontProduct(100+index));
+  await assert.rejects(refresh([page(higher,51),page([storefrontProduct(99)],51)]),/out of Product ID order/);
   await assert.rejects(refresh([page(first,51),page([storefrontProduct(51),storefrontProduct(52)],52)]),/count changed/);
   await assert.rejects(refresh([page(first,5000)]),/request limit/);
   await assert.rejects(refresh([page([]),new Response(null,{status:503})]),/HTTP 503/);

@@ -3,7 +3,7 @@ import {
   type ManagementCard, type ManagementInventory, type Seller,
 } from "./tcg-management";
 import { apiFetch } from "./client-api";
-import { marketplacePagePath, marketplaceProductLines as productLines, marketplacePageSize as pageSize,
+import { marketplacePagePath, marketplaceProductIdSort, marketplaceProductLines as productLines, marketplacePageSize as pageSize,
   marketplaceMaxPages as maxRequests, type MarketplaceProductLine } from "./tcg-marketplace-page";
 const maxListings=50_000;
 const pageDelayMs=1000;
@@ -144,6 +144,7 @@ export async function fetchMarketplaceInventory(seller: Seller, options: Refresh
   for (const productLine of productLines) {
     let total: number | null=null;
     let from=0;
+    let lastProductId="";
     do {
       if (requests>=maxRequests) throw Error("Inventory exceeds the request limit for one refresh.");
       if (requests>0) await wait();
@@ -153,7 +154,7 @@ export async function fetchMarketplaceInventory(seller: Seller, options: Refresh
       const response=await request(marketplacePagePath,{
         method:"POST",headers:{"Content-Type":"application/json"},credentials:"omit",redirect:"error",
         referrerPolicy:"no-referrer",cache:"no-store",signal:AbortSignal.any([deadline,AbortSignal.timeout(12_000)]),
-        body:JSON.stringify({sellerKey,productLine,from}),
+        body:JSON.stringify({sellerKey,productLine,from,sort:marketplaceProductIdSort}),
       });
       const retryAfter=response.headers.get("Retry-After");
       if (response.status===403 || response.status===429 || (!response.ok && retryAfter!==null)) {
@@ -175,8 +176,15 @@ export async function fetchMarketplaceInventory(seller: Seller, options: Refresh
         throw Error("Inventory exceeds the request limit for one refresh.");
       }
       for (const id of page.productIds) {
-        if (fetchedProducts.has(id)) repeatedIds.add(id);
-        else fetchedProducts.add(id);
+        if (fetchedProducts.has(id)) {
+          repeatedIds.add(id);
+          continue;
+        }
+        if (id.length<lastProductId.length || (id.length===lastProductId.length && id<lastProductId)) {
+          throw Error("TCGplayer returned inventory products out of Product ID order.");
+        }
+        fetchedProducts.add(id);
+        lastProductId=id;
       }
       if (fetchedCards.length+page.cards.length>maxListings) throw Error("TCGplayer exceeded the listing limit for one refresh.");
       fetchedCards.push(...page.cards);
