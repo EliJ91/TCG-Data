@@ -152,6 +152,8 @@ progress::-moz-progress-bar {
   color: var(--ink);
   text-decoration: none !important;
 }
+.brand-text { display: grid; gap: 3px; line-height: 1; }
+.brand-version { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .brand-icon {
   display: grid;
   place-items: center;
