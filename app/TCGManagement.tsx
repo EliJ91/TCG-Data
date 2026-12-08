@@ -439,7 +439,13 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
           <div><dt>Unique listings</dt><dd>{listed?formatCount(totals.listings):"—"}</dd></div>
           <div><dt>Total card quantity</dt><dd>{listed?formatCount(totals.tcgQuantity):"—"}</dd></div>
           <div><dt>SortSwift cards</dt><dd>{owned?formatCount(totals.sortQuantity):"—"}</dd></div>
-          <div><dt>Missing or quantity mismatch</dt><dd>{formatCount(totals.discrepancies)}</dd></div>
+          <div><dt>Quantity mismatches</dt><dd className="management-count-split">
+            <span>{formatCount(totals.quantityMismatches)}</span>
+            {totals.quantityMismatches>0 && <button type="button" className="text-button" onClick={()=>{
+              changeView({filters:{...emptyManagementFilters,comparison:"quantity-mismatch"}});
+              setCollapsed(current=>({...current,verified:false}));
+            }}>View mismatches</button>}
+          </dd></div>
           <div><dt>Missing from TCGplayer</dt><dd>{formatCount(totals.missingTcg)}</dd></div>
           <div><dt>Missing from SortSwift</dt><dd className="management-count-split">
             <span>{formatCount(visibleMissingSort)}<span className="sr-only"> visible</span></span>
@@ -469,6 +475,7 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             <label>Inventory status
               <select value={view.filters.comparison} onChange={event=>changeFilters({comparison:event.target.value as ManagementFilters["comparison"]})}>
                 <option value="">All statuses</option><option value="discrepancies">Missing or quantity mismatch</option>
+                <option value="quantity-mismatch">Quantity mismatch</option>
                 <option value="missing-tcg">Missing from TCGplayer</option><option value="missing-sort">Missing from SortSwift</option>
                 <option value="unverified">Unable to verify</option>
               </select>
@@ -503,7 +510,13 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
                     <ChevronDown size={16} aria-hidden="true"/>
                     <span id={headingId}>{section.title}</span>
                     <span className="management-section-count muted" aria-live="polite">
-                      {hiddenByFilters ? `${formatCount(count)} of ${formatCount(total)}` : formatCount(count)} {total===1?"card":"cards"}
+                      <span>{hiddenByFilters
+                        ? `${formatCount(total)} total · ${formatCount(count)} shown`
+                        : section.key==="discrepancies" ? `${formatCount(count)} missing or unverified`
+                          : `${formatCount(count)} ${total===1?"card":"cards"}`}</span>
+                      {section.key==="verified" && totals.quantityMismatches>0 && <span>
+                        {" · "}{formatCount(totals.quantityMismatches)} quantity {totals.quantityMismatches===1?"mismatch":"mismatches"}
+                      </span>}
                     </span>
                   </button>
                 </h2>
@@ -566,7 +579,8 @@ export default function TCGManagement({onSignOut,legacyScope,marketplaceRefreshA
             </section>;
           })}
         </section>
-        <p className="management-source-note muted">Missing cards are confirmed against complete snapshots.</p>
+        <p className="management-source-note muted">Verified cards match between both sources and may have different quantities.
+          Missing cards are confirmed against complete snapshots.</p>
       </> : loaded && !storageError && <p className="management-empty muted">{marketplaceRefreshAllowed
         ?"Refresh Inventory loads your storefront. Upload a SortSwift CSV to compare it."
         :"You can upload your SortSwift CSV now to prepare for a storefront comparison."}</p>}

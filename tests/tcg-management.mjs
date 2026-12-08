@@ -187,7 +187,7 @@ test("ignores CSV prices when deduplicating inventory rows and comparing quantit
   const rows=compare(seller,null);
   assert.equal(bySku(rows,"121").image,"https://example.test/card.jpg");
   assert.deepEqual(management.managementTotals(rows),{
-    products:4,listings:4,tcgQuantity:8,sortQuantity:0,discrepancies:0,missingTcg:0,missingSort:0,unverified:4,
+    products:4,listings:4,tcgQuantity:8,sortQuantity:0,quantityMismatches:0,missingTcg:0,missingSort:0,unverified:4,
   });
   const view=management.defaultManagementView;
   const filtered=patch=>management.filterManagementRows(rows,{...view,filters:{...view.filters,...patch}}).map(row=>row.skuId);
@@ -225,7 +225,7 @@ test("compares 50,000 rows from each source using exact SKU identifiers",()=>{
   const totals=management.managementTotals(result);
   assert.equal(totals.tcgQuantity,size*2);
   assert.equal(totals.sortQuantity,size*3);
-  assert.equal(totals.discrepancies,size);
+  assert.equal(totals.quantityMismatches,size);
 });
 
 const testSeller={name:"Test storefront",id:"100",url:"",marketplaceKey:"test-key"};
@@ -330,7 +330,7 @@ test("ignores storefront prices and preserves the comparison for saved snapshots
   assert.equal(japanese.status,"Missing from SortSwift");
   assert.equal(rows.find(row=>row.name==="Different variant").status,"Missing from TCGplayer");
   assert.deepEqual(management.managementTotals(rows),{
-    products:2,listings:3,tcgQuantity:5,sortQuantity:7,discrepancies:3,missingTcg:1,missingSort:1,unverified:0,
+    products:2,listings:3,tcgQuantity:5,sortQuantity:7,quantityMismatches:1,missingTcg:1,missingSort:1,unverified:0,
   });
   const ambiguous=snapshot(columns+"\n,,A,TS,001/120,NM,Normal,EN,7,1\n,,B,Test Set,001/120,NM,Normal,EN,1,2","sortswift");
   const ambiguousRows=compare(seller,ambiguous);
@@ -363,6 +363,24 @@ test("language filters hide Japanese discrepancies from the table while retainin
   assert.equal(management.managementSections(rows).discrepancies.length,1);
   assert.equal(management.managementSections(english).discrepancies.length,0);
   assert.equal(management.managementSections(english).verified.length,1);
+});
+
+test("quantity mismatches count separately and remain verified when filtered by status",()=>{
+  const seller=snapshot("TCGplayer Id,Total Quantity\n121,2\n122,2\n123,2","seller");
+  const owned=snapshot(sortFormat+"\n121,3,\n122,3,\n123,2,","sortswift");
+  const rows=compare(seller,owned);
+  const view=management.defaultManagementView;
+  const totals=management.managementTotals(rows);
+  const {verified,discrepancies}=management.managementSections(rows);
+  assert.equal(totals.quantityMismatches,2);
+  assert.equal(totals.missingSort,0);
+  assert.equal(totals.missingTcg,0);
+  assert.equal(verified.length,3);
+  assert.equal(discrepancies.length,0);
+  assert.deepEqual(management.filterManagementRows(rows,{...view,filters:{...view.filters,comparison:"missing-sort"}}),[]);
+  const filtered={...view,filters:{...view.filters,comparison:"quantity-mismatch"}};
+  assert.deepEqual(management.restoreManagementView(filtered),filtered);
+  assert.deepEqual(management.managementSections(management.filterManagementRows(rows,filtered)).verified.map(row=>row.skuId),["121","122"]);
 });
 
 test("blocks unpermitted live calls and rejects rate limits, wrong sellers and partial pages",async()=>{

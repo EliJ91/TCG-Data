@@ -584,7 +584,7 @@ export function managementIdList(rows: Pick<ManagementRow,ManagementIdField>[], 
 
 export function managementTotals(rows: ManagementRow[]) {
   const products=new Set<string>();
-  const totals={listings:0,tcgQuantity:0,sortQuantity:0,discrepancies:0,missingTcg:0,missingSort:0,unverified:0};
+  const totals={listings:0,tcgQuantity:0,sortQuantity:0,quantityMismatches:0,missingTcg:0,missingSort:0,unverified:0};
   for (const row of rows) {
     const quantity=row.tcgQuantity??0;
     if (quantity>0) {
@@ -593,7 +593,7 @@ export function managementTotals(rows: ManagementRow[]) {
     }
     totals.tcgQuantity+=quantity;
     totals.sortQuantity+=row.sortQuantity??0;
-    if (isInventoryDiscrepancy(row.status)) totals.discrepancies++;
+    if (row.status==="Quantity Mismatch") totals.quantityMismatches++;
     if (row.status==="Missing from TCGplayer") totals.missingTcg++;
     if (row.status==="Missing from SortSwift") totals.missingSort++;
     if (row.status==="Unmatched Product" || row.status==="Unable to Verify") totals.unverified++;

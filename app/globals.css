@@ -1919,6 +1919,7 @@ tbody tr:last-child td {
 }
 .management-metrics dd { font-size: 18px; }
 .management-count-split { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.management-count-split > .text-button { margin-inline-start: auto; padding: 0; }
 .management-hidden-count { margin-inline-start: auto; color: var(--muted); font-size: 13px; text-align: end; white-space: nowrap; }
 .management-sources .management-source-detail {
   color: var(--muted);
@@ -1972,7 +1973,7 @@ tbody tr:last-child td {
 .management-section-actions { display: flex; gap: 8px; margin-inline-start: auto; }
 .management-section-actions button { white-space: nowrap; }
 .management-section-body { border-top: 1px solid var(--line); }
-.management-section-count { margin-inline-start: 6px; font-size: 13px; font-weight: 400; white-space: nowrap; }
+.management-section-count { margin-inline-start: 6px; font-size: 13px; font-weight: 400; }
 .management-section-footer { justify-content: flex-end; }
 .management-table { min-height: 0; }
 .management-table table { min-width: max-content; }

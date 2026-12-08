@@ -10,7 +10,7 @@ export const managementColumns=[
   {key:"setCode",label:"Set Code"},
 ] as const;
 export type ManagementColumn = typeof managementColumns[number]["key"];
-const inventoryStatuses=["","discrepancies","missing-tcg","missing-sort","unverified"] as const;
+const inventoryStatuses=["","discrepancies","quantity-mismatch","missing-tcg","missing-sort","unverified"] as const;
 
 export type ManagementFilters = {
   search: string;
@@ -78,6 +78,7 @@ export function filterManagementRows(rows: ManagementRow[], view: ManagementView
   const next=rows.filter(row=>{
     if (query && !row.searchText.includes(query)) return false;
     if (managementFacets.some(field=>filters[field] && filters[field]!==row[field])) return false;
+    if (filters.comparison==="quantity-mismatch") return row.status==="Quantity Mismatch";
     if (filters.comparison==="missing-tcg") return row.status==="Missing from TCGplayer";
     if (filters.comparison==="missing-sort") return row.status==="Missing from SortSwift";
     if (filters.comparison==="unverified") return row.status==="Unable to Verify" || row.status==="Unmatched Product";
